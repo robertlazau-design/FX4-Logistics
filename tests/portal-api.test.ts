@@ -2,7 +2,7 @@
 // sign-in, photo storage and email. Run: npm test
 import { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createPortal, e164, looksLikeACode, missingConfig, type Deps } from '../api/portal';
+import { createPortal, e164, looksLikeACode, missingConfig, photosOn, type Deps } from '../api/portal';
 import type { State, StateReply } from '../src/portal/types';
 
 const SECRET = 'x'.repeat(40);
@@ -73,6 +73,12 @@ describe('switching on', () => {
     expect(missingConfig({})).toEqual(['DATABASE_URL', 'SESSION_SECRET']);
     expect(missingConfig({ DATABASE_URL: 'postgres://x', SESSION_SECRET: 'short' })).toEqual(['SESSION_SECRET']);
     expect(missingConfig({ DATABASE_URL: 'postgres://x', SESSION_SECRET: SECRET })).toEqual([]);
+  });
+  it('turns photos on for a Blob store connected either way', () => {
+    expect(photosOn({})).toBe(false);
+    expect(photosOn({ BLOB_STORE_ID: 'store_abc' })).toBe(true); // connected the current way (OIDC)
+    expect(photosOn({ BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_x' })).toBe(true); // an older static token
+    expect(photosOn({ BLOB_STORE_ID: ' ' })).toBe(false);
   });
   it('normalizes US cell numbers', () => {
     expect(e164('(503) 555-0101')).toBe('+15035550101');
