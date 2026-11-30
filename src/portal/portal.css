@@ -366,6 +366,16 @@
 .pt-first{border-top:4px solid var(--red);margin:0 0 16px}
 .pt-first h2{margin-top:0}
 
+/* Standard handbook on the office side (Admin.tsx StarterHandbook) */
+.pt-starter{padding:0;margin:0}
+.pt-starter-list{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}
+.pt-starter-list>.pt-card{margin:0}
+.pt-starter-list>.pt-card>ul{list-style:disc;padding-left:20px;margin:8px 0}
+.pt-starter-list>.pt-card>ul>li{margin:4px 0}
+.pt-starter-ask{margin:10px 0 12px;padding:8px 12px;border-left:4px solid var(--navy);border-radius:0 4px 4px 0;background:#eef2f8;font-size:15.5px}
+.pt-starter-ask ul{list-style:disc;padding-left:20px;margin:4px 0 0}
+.pt-starter-list .pt-form{margin:10px 0 0;background:#fff}
+
 /* Practice copy and the guided tours (Tour.tsx). Only transform and opacity animate; with
    reduce motion on, the ring and arrow hold still and the card simply appears. */
 .pt-practice{background:#e8f2ea;border-bottom:1px solid #b6d4bb;color:#1d4a26;font-size:14px}

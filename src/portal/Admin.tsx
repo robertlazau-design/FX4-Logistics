@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link } from 'react-router-dom';
 import { UNIT_DEFAULTS } from './data';
 import { guideBySlug } from './guides';
+import { STARTER_HANDBOOK, starterText, type StarterRule } from './handbook';
 import { OTHER_ASKS, askCounts, guideAsks, startAsks, type Ask } from './answers';
 import {
   DAY_MS,
@@ -208,7 +209,7 @@ export function AdminHome() {
         <Link className="pt-tile" to="/portal/office/sign-offs">
           <Icon name="shield" size={28} />
           <b>Handbook and sign-offs</b>
-          <small>Change a rule, and who signed which version, and when</small>
+          <small>{s.rules.length ? 'Change a rule, and who signed which version, and when' : 'Start from the standard handbook, then see who signed'}</small>
         </Link>
         <Link className="pt-tile" to="/portal/office/maintenance">
           <Icon name="board" size={28} />
@@ -971,7 +972,7 @@ export function Signoffs() {
         </div>
       )}
       {s.rules.length === 0 ? (
-        <p className="pt-fine">No rules yet. Add FX4’s handbook below, one rule at a time. Have FX4’s lawyer review the wording first.</p>
+        <p className="pt-fine">No rules yet. Start from the standard handbook below: check each rule, change anything that isn’t how FX4 works, then publish it.</p>
       ) : (
         <div className="pt-tablewrap" tabIndex={0} role="region" aria-label="Sign-offs by person and rule">
           <table className="pt-table">
@@ -1017,7 +1018,9 @@ export function Signoffs() {
         </div>
       )}
 
-      <h2 className="pt-h2">Change a rule</h2>
+      <StarterHandbook />
+
+      <h2 className="pt-h2">{s.rules.length ? 'Change a rule' : 'Write your own rule'}</h2>
       <div className="pt-grid2">
         {s.rules.map((r) => (
           <RuleEditor key={r.id} rule={r.id} />
@@ -1034,16 +1037,101 @@ export function Signoffs() {
   );
 }
 
+// The standard handbook to start from (src/portal/handbook.ts). Nothing here reaches drivers until
+// the office publishes a rule; "Use this rule" opens it in the editor, word for word, to change first.
+const FROM_STARTER = 'From the standard handbook';
+const starterUsed = (s: State, r: StarterRule) =>
+  s.rules.some((x) => x.title.trim().toLowerCase() === r.title.toLowerCase()) || s.versions.some((v) => v.note === `${FROM_STARTER}: ${r.title}`);
+
+function StarterHandbook() {
+  const s = usePortal();
+  const [using, setUsing] = useState<string | null>(null);
+  const left = STARTER_HANDBOOK.filter((r) => !starterUsed(s, r)).length;
+  const [open, setOpen] = useState(left > 0);
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([starterText()], { type: 'text/plain;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'FX4 starter handbook (draft).txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <section className="pt-starter" aria-labelledby="pt-starter-h">
+      <h2 className="pt-h2" id="pt-starter-h">
+        Standard handbook <Std />
+      </h2>
+      <p>
+        {STARTER_HANDBOOK.length} rules in plain words, built on the federal rules and common fleet practice. Read each one, change anything that isn’t how FX4 works, then
+        publish it.
+        {left < STARTER_HANDBOOK.length && ` ${STARTER_HANDBOOK.length - left} already in the handbook.`}
+      </p>
+      <p className="pt-note">
+        <b>Drivers don’t see any of this</b> until you publish a rule. Have FX4’s lawyer read it first.
+      </p>
+      <div className="pt-row2 pt-exports">
+        <button className="pt-btn line" type="button" onClick={download}>
+          <Icon name="file" /> Download it for the lawyer
+        </button>
+        <button className="pt-btn line" type="button" aria-expanded={open} aria-controls="pt-starter-list" onClick={() => setOpen(!open)}>
+          {open ? 'Hide the standard handbook' : 'Show the standard handbook'}
+        </button>
+      </div>
+      {open && (
+        <ol className="pt-starter-list" id="pt-starter-list">
+          {STARTER_HANDBOOK.map((r, i) => {
+            const used = starterUsed(s, r);
+            return (
+              <li key={r.id} className="pt-card">
+                <h3>
+                  {i + 1}. {r.title}
+                </h3>
+                <ul>
+                  {r.points.map((p) => (
+                    <li key={p}>{p}</li>
+                  ))}
+                </ul>
+                <p className="pt-fine">Source: {r.source}</p>
+                {r.ask && (
+                  <div className="pt-starter-ask">
+                    <b>Only FX4 can answer</b>
+                    <ul>
+                      {r.ask.map((a) => (
+                        <li key={a}>{a}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {used ? (
+                  <p className="pt-signed">
+                    <Icon name="check" size={20} /> In the handbook
+                  </p>
+                ) : using === r.id ? (
+                  <RuleEditor start={{ id: r.id, title: r.title, points: r.points, note: `${FROM_STARTER}: ${r.title}` }} onDone={() => setUsing(null)} />
+                ) : (
+                  <button className="pt-btn line" type="button" onClick={() => setUsing(r.id)}>
+                    Use this rule
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
+
 // Edit a rule's wording, or write a new one. Saving publishes a new version for everyone to sign.
-function RuleEditor({ rule, onDone }: { rule?: string; onDone?: () => void }) {
+function RuleEditor({ rule, start, onDone }: { rule?: string; start?: { id: string; title: string; points: string[]; note: string }; onDone?: () => void }) {
   const s = usePortal();
   const cur = s.rules.find((r) => r.id === rule);
-  const [title, setTitle] = useState(cur?.title ?? '');
-  const [text, setText] = useState(cur?.points.join('\n') ?? '');
-  const [note, setNote] = useState('');
+  const [title, setTitle] = useState(cur?.title ?? start?.title ?? '');
+  const [text, setText] = useState(cur?.points.join('\n') ?? start?.points.join('\n') ?? '');
+  const [note, setNote] = useState(start?.note ?? '');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const key = rule ?? 'new';
+  const key = rule ?? (start ? `starter-${start.id}` : 'new');
   const history = rule ? s.versions.filter((v) => v.rule === rule).sort((a, b) => b.version - a.version) : [];
   const next = rule ? currentVersion(s, rule).version + 1 : 1;
   const submit = async (e: FormEvent) => {
@@ -1061,11 +1149,12 @@ function RuleEditor({ rule, onDone }: { rule?: string; onDone?: () => void }) {
   };
   return (
     <form className="pt-card pt-form" onSubmit={submit} noValidate>
-      <h3>{cur?.title ?? 'New rule'}</h3>
+      <h3>{cur?.title ?? (start ? 'Check it, then publish' : 'New rule')}</h3>
+      {start && <p className="pt-fine">Change any line that isn’t how FX4 works. Publishing puts it in front of every driver to sign.</p>}
       <label htmlFor={`re-title-${key}`}>Title</label>
       <input id={`re-title-${key}`} value={title} onChange={(e) => setTitle(e.target.value)} />
       <label htmlFor={`re-text-${key}`}>The rule, one point per line</label>
-      <textarea id={`re-text-${key}`} rows={4} value={text} onChange={(e) => setText(e.target.value)} />
+      <textarea id={`re-text-${key}`} rows={start ? Math.min(14, start.points.length * 2 + 1) : 4} value={text} onChange={(e) => setText(e.target.value)} />
       <label htmlFor={`re-note-${key}`}>{rule ? 'What changed?' : 'Note (optional)'}</label>
       <input id={`re-note-${key}`} value={note} onChange={(e) => setNote(e.target.value)} placeholder={rule ? 'Example: new fuel card rule' : 'First version'} />
       {err && (
