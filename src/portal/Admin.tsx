@@ -1,13 +1,14 @@
 // The office side, for Daniel and David, at /portal/office. Live, they sign in with Google and
 // only the accounts on the office list get in; the server checks every office action. Here:
 // what needs attention, announcements, the team list (with the checklist for when a driver
-// leaves and switching a phone off), trucks and trailers, the sign-off record and handbook,
-// the maintenance board, crashes and inspections, and the questions only Daniel can answer.
+// leaves and switching a phone off, and OK-ing drivers who asked to join), trucks and trailers
+// (checking the ones drivers added), the sign-off record and handbook, the maintenance board,
+// crashes and inspections, and the questions only Daniel can answer (keep or change each one).
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { UNIT_DEFAULTS } from './data';
-import { GUIDES, guideBySlug } from './guides';
-import { START_STEPS } from './Start';
+import { guideBySlug } from './guides';
+import { OTHER_ASKS, askCounts, guideAsks, startAsks, type Ask } from './answers';
 import {
   DAY_MS,
   REPORT_STATUSES,
@@ -35,10 +36,12 @@ import {
   type State,
   type Unit,
   type UnitKind,
+  type AnswerMode,
 } from './store';
 import { Icon, Page, Sample, Std, Tbd } from './ui';
 
-const driversOf = (s: State) => s.people.filter((p) => p.role === 'driver' && p.active !== false);
+const driversOf = (s: State) => s.people.filter((p) => p.role === 'driver' && p.active !== false && !p.pending);
+const waitingOf = (s: State) => s.people.filter((p) => p.pending && p.active !== false);
 const useDemo = () => useMeta().mode !== 'live';
 
 /* ---------- Office sign-in (live) ---------- */
@@ -135,12 +138,39 @@ export function AdminHome() {
     setBody('');
     setPosted(true);
   };
+  const joins = waitingOf(s);
+  const newUnits = s.units.filter((u) => u.checked === false && u.active !== false);
+  const asks = askCounts(s.answers);
   return (
     <Page title="Office" kicker={m.session.kind === 'office' ? `Signed in as ${m.session.email}` : 'Daniel and David'} wide>
       {m.mode === 'live' && !m.ready.mail && (
         <p className="pt-err" role="note">
-          Email alerts for urgent reports and crashes aren’t switched on yet. Check this page for new reports.
+          Email alerts for urgent reports, crashes and join requests aren’t switched on yet. Check this page for new ones.
         </p>
+      )}
+      {(joins.length > 0 || newUnits.length > 0) && (
+        <div className="pt-alerts">
+          {joins.length > 0 && (
+            <Link className="pt-alert red" to="/portal/office/team">
+              <Icon name="users" />
+              <span>
+                <b>{joins.length === 1 ? '1 person asking to join' : `${joins.length} people asking to join`}</b>
+                <small>{joins.map((p) => p.name).join(', ')} · tap to OK them</small>
+              </span>
+              <Icon name="chevron" size={20} />
+            </Link>
+          )}
+          {newUnits.length > 0 && (
+            <Link className="pt-alert" to="/portal/office/units">
+              <Icon name="truck" />
+              <span>
+                <b>{newUnits.length === 1 ? '1 new unit to check' : `${newUnits.length} new units to check`}</b>
+                <small>Added by drivers: {newUnits.map((u) => u.label).join(', ')}</small>
+              </span>
+              <Icon name="chevron" size={20} />
+            </Link>
+          )}
+        </div>
       )}
       <div className="pt-stats">
         <Link to="/portal/office/maintenance" className={urgent ? 'pt-stat red' : 'pt-stat'}>
@@ -194,8 +224,10 @@ export function AdminHome() {
         </Link>
         <Link className="pt-tile" to="/portal/office/questions">
           <Icon name="question" size={28} />
-          <b>Questions for Daniel · {questionSummary()}</b>
-          <small>Standard answers to confirm, and what only FX4 can answer</small>
+          <b>
+            Questions for Daniel · {asks.confirm} to confirm · {asks.open} open
+          </b>
+          <small>Keep or change each standard answer, from your phone, a few at a time</small>
         </Link>
       </div>
 
@@ -384,124 +416,162 @@ export function Records() {
 
 /* ---------- Questions for Daniel ---------- */
 
-// Things only FX4 can answer that aren't tied to one guide step. The guide and first-week
-// questions are collected from guides.ts and Start.tsx, so this list stays in step with the screens.
-// std: the industry-standard answer the portal shows until Daniel confirms or changes it
-// (Robert, Nov 16, 2026). No std means there's no standard answer: only FX4 can fill it in.
-type Question = { q: string; std?: string };
-
-const PORTAL_QUESTIONS: { group: string; items: Question[] }[] = [
-  {
-    group: 'Trucks and trailers',
-    items: [
-      { q: 'The real unit list: each truck and trailer number and type.' },
-      {
-        q: 'Which lock is on each trailer (kingpin, gladhand or door padlock).',
-        std: 'A kingpin lock on every parked trailer, plus a padlock or seal on van doors.',
-      },
-      {
-        q: 'Which trailers have sliding tandems.',
-        std: 'Most dry vans have sliding tandems; most flatbeds and step decks have fixed or spread axles.',
-      },
-      { q: 'Specs for each unit: length, axles, empty weight and plate for trailers; make and year, plate, ELD and fuel card for trucks.' },
-    ],
-  },
-  {
-    group: 'Office and rules',
-    items: [
-      {
-        q: 'FX4’s drug and alcohol testing policy, for the rules.',
-        std: 'The federal rules as written (49 CFR part 382): tests before hire, at random, after certain crashes, on reasonable suspicion, and before and after a return to duty, plus a Clearinghouse check before hire and every year.',
-      },
-      { q: 'The handbook and the sign-off wording, reviewed by FX4’s lawyer.' },
-      {
-        q: 'Does FX4 file IFTA fuel tax reports? It changes which fuel records drivers keep.',
-        std: 'Yes. An interstate truck over 26,000 lb, or with 3 or more axles, needs an IFTA license. Drivers keep every fuel receipt; the ELD tracks miles by state.',
-      },
-      {
-        q: 'The 10 things drivers call about most. They become the next guides.',
-        std: 'Load details and appointment changes, waits at the dock, unloading fees, breakdowns, pay, fuel card problems, ELD problems, where to park, paperwork and home time.',
-      },
-    ],
-  },
-];
-
-function startQuestions(): Question[] {
-  return START_STEPS.filter((st) => st.daniel).map((st) => ({ q: `${st.title}: ${st.daniel}`, std: st.std }));
-}
-
-function guideQuestions() {
-  return GUIDES.map((g) => ({
-    guide: g,
-    items: [
-      ...g.steps.filter((st) => st.daniel).map((st): Question => ({ q: `${st.title}: ${st.daniel}`, std: st.std })),
-      ...(g.fx4 ? [{ q: g.fx4, std: g.fx4Std }] : []),
-    ],
-  })).filter((x) => x.items.length > 0);
-}
-
-function questionCounts() {
-  const all = [...startQuestions(), ...guideQuestions().flatMap((x) => x.items), ...PORTAL_QUESTIONS.flatMap((x) => x.items)];
-  const confirm = all.filter((x) => x.std).length;
-  return { confirm, open: all.length - confirm };
-}
-
-function questionSummary() {
-  const { confirm, open } = questionCounts();
-  return `${confirm} to confirm · ${open} open`;
-}
-
-function QuestionList({ items }: { items: Question[] }) {
+// Every spot only FX4 can answer (collected in answers.tsx from the guides, the first-week page
+// and the office's own list). Daniel keeps the standard answer, writes FX4's own, or goes back
+// to the standard one; drivers see FX4's answer as soon as it's saved.
+function AskItem({ ask }: { ask: Ask }) {
+  const s = usePortal();
+  const a = s.answers?.[ask.key];
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const id = `ask-${ask.key.replace(/[^a-z0-9]/g, '-')}`;
+  const edit = () => {
+    setText(a?.mode === 'change' ? a.text : (ask.std ?? ''));
+    setErr('');
+    setEditing(true);
+  };
+  const save = async (mode: AnswerMode, t = '') => {
+    if (mode === 'change' && t.trim().length < 2) return setErr('Write FX4’s answer.');
+    setBusy(true);
+    const r = await actions.answer(ask.key, mode, t.trim());
+    setBusy(false);
+    if (!r.ok) return setErr(r.error);
+    setErr('');
+    setEditing(false);
+  };
   return (
-    <ul className="pt-plain">
-      {items.map((it) => (
-        <li key={it.q}>
-          {it.q}
-          {it.std ? (
-            <span className="pt-std-a">
-              <Std /> {it.std}
-            </span>
+    <li className="pt-ask">
+      <p className="pt-ask-q">
+        {ask.q} {ask.hold && !a && <span className="pt-tbd">Drivers see “ask David” until you answer</span>}
+      </p>
+      {ask.where ? (
+        <Link className="pt-ask-where" to={ask.where.to}>
+          {ask.where.label}
+        </Link>
+      ) : editing ? (
+        <form
+          className="pt-form pt-ask-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save('change', text);
+          }}
+          noValidate
+        >
+          <label htmlFor={id}>FX4’s answer, as drivers will read it</label>
+          <textarea id={id} rows={3} value={text} onChange={(e) => setText(e.target.value)} />
+          <p className="pt-fine">Never a lock, gate or fuel card code: those stay by phone.</p>
+          <div className="pt-row2">
+            <button className="pt-btn red" type="submit" disabled={busy}>
+              {busy ? 'Saving…' : 'Save'}
+            </button>
+            <button className="pt-btn line" type="button" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : a ? (
+        <>
+          <p className="pt-std-a">
+            <span className="pt-fx4tag">FX4</span> {a.mode === 'change' ? a.text : ask.std}
+          </p>
+          <p className="pt-ask-btns">
+            <small>
+              {a.mode === 'keep' ? 'Standard answer kept' : 'FX4’s own answer'} · {when(a.at)}
+            </small>
+            <button className="pt-mini" type="button" onClick={edit}>
+              Change
+            </button>
+            {ask.std && (
+              <button className="pt-mini" type="button" disabled={busy} onClick={() => void save('reset')}>
+                Back to standard
+              </button>
+            )}
+          </p>
+        </>
+      ) : (
+        <>
+          {ask.std ? (
+            <p className="pt-std-a">
+              <Std /> {ask.std}
+            </p>
           ) : (
-            <>
-              {' '}
-              <Tbd>Open</Tbd>
-            </>
+            <p className="pt-std-a">
+              <Tbd>Open</Tbd> No standard answer: only FX4 can answer this.
+            </p>
           )}
-        </li>
+          <p className="pt-ask-btns">
+            {ask.std && (
+              <button className="pt-mini pt-keep" type="button" disabled={busy} onClick={() => void save('keep')}>
+                <Icon name="check" size={16} /> Keep it
+              </button>
+            )}
+            <button className="pt-mini" type="button" onClick={edit}>
+              {ask.std ? 'Change it' : 'Answer it'}
+            </button>
+          </p>
+        </>
+      )}
+      {err && (
+        <p className="pt-err" role="alert">
+          {err}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function AskList({ items }: { items: Ask[] }) {
+  return (
+    <ul className="pt-plain pt-asks">
+      {items.map((it) => (
+        <AskItem key={it.key} ask={it} />
       ))}
     </ul>
   );
 }
 
 export function Questions() {
+  const s = usePortal();
+  const c = askCounts(s.answers);
+  const first = [...startAsks(), ...guideAsks().flatMap((x) => x.items)].filter((a) => a.hold && !s.answers?.[a.key]);
   return (
-    <Page title="Questions for Daniel" back={{ to: '/portal/office', label: 'Office' }} kicker={questionSummary()} wide>
+    <Page title="Questions for Daniel" back={{ to: '/portal/office', label: 'Office' }} kicker={`${c.confirm} to confirm · ${c.open} open · ${c.answered} answered`} wide>
       <p className="pt-lede">
-        Every spot in the portal only FX4 can answer. Most now show the industry-standard answer, marked “Standard, to confirm”: keep it or change it. The ones marked “Open” have no standard answer.
+        Every spot in the portal only FX4 can answer. Most show the industry-standard answer, marked “Standard, to confirm”: tap Keep it, or change it to FX4’s own words. Drivers see
+        your answer right away. Do a few at a time; nothing here holds up the portal.
       </p>
+      {first.length > 0 && (
+        <section className="pt-card pt-first">
+          <h2>Answer these first</h2>
+          <p className="pt-fine">Drivers act on these with money or after a crash, so until you answer, they see “ask David”.</p>
+          <AskList items={first} />
+        </section>
+      )}
       <div className="pt-grid2">
         <section className="pt-card">
           <h2>A new driver’s first week</h2>
-          <QuestionList items={startQuestions()} />
+          <AskList items={startAsks()} />
           <p className="pt-fine">
             Shows on <Link to="/portal/start">New here? Start here</Link>.
           </p>
         </section>
-        {PORTAL_QUESTIONS.map((q) => (
+        {OTHER_ASKS.map((q) => (
           <section className="pt-card" key={q.group}>
             <h2>{q.group}</h2>
-            <QuestionList items={q.items} />
+            <AskList items={q.items} />
           </section>
         ))}
       </div>
       <h2 className="pt-h2">Guides</h2>
       <div className="pt-grid2">
-        {guideQuestions().map(({ guide, items }) => (
+        {guideAsks().map(({ guide, items }) => (
           <section className="pt-card" key={guide.slug}>
             <h3>
               <Link to={`/portal/guides/${guide.slug}`}>{guide.title}</Link>
             </h3>
-            <QuestionList items={items} />
+            <AskList items={items} />
           </section>
         ))}
       </div>
@@ -600,9 +670,36 @@ export function People() {
   return (
     <Page title="Team list" back={{ to: '/portal/office', label: 'Office' }} wide>
       <p className="pt-lede">
-        Drivers sign in once per phone with a code texted to the number here. The portal still holds nothing a driver could misuse: no lock codes, load values, customer addresses or pay.
-        When someone leaves, switch off their phone, change the lock codes and work through the checklist.
+        Drivers sign in once per phone with a code texted to the number here. New drivers can ask to join from the sign-in screen; OK them below. The portal still holds nothing a driver
+        could misuse: no lock codes, load values, customer addresses or pay. When someone leaves, switch off their phone, change the lock codes and work through the checklist.
       </p>
+      {waitingOf(s).length > 0 && (
+        <section className="pt-card pt-waiting" aria-labelledby="pt-wait-h">
+          <h2 id="pt-wait-h">Asking to join · {waitingOf(s).length}</h2>
+          <p className="pt-fine">Each one checked their cell number with a texted code. OK the ones who drive for FX4.</p>
+          <ul className="pt-plain">
+            {waitingOf(s).map((p) => (
+              <li key={p.id} className="pt-wait">
+                <span>
+                  <b>{p.name}</b>
+                  <small>
+                    {p.phone}
+                    {p.askedAt ? ` · asked ${when(p.askedAt)}` : ''} · {p.listed ? 'OK to show their number' : 'number stays private'}
+                  </small>
+                </span>
+                <span className="pt-wait-btns">
+                  <button className="pt-btn red" type="button" onClick={() => void actions.joinOk(p.id)}>
+                    <Icon name="check" size={18} /> OK, they’re FX4
+                  </button>
+                  <button className="pt-btn line" type="button" onClick={() => void actions.joinNo(p.id)}>
+                    Not with FX4
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {editing === 'new' ? (
         <section className="pt-card">
           <h2>Add someone</h2>
@@ -614,7 +711,7 @@ export function People() {
         </button>
       )}
       <ul className="pt-peoplecards">
-        {s.people.map((p) => {
+        {s.people.filter((p) => !p.pending).map((p) => {
           const done = LEAVING.filter((l) => s.leaving[p.id]?.[l.step]).length;
           const listed = isListed(s, p.id);
           const on = phones(p.id);
@@ -623,7 +720,7 @@ export function People() {
             <li key={p.id} className={gone ? 'pt-card pt-gone' : 'pt-card'}>
               <div className="pt-person-hd">
                 <span>
-                  <b>{p.name}</b> {p.sample && <Sample />} {gone && <span className="pt-tbd">Left FX4</span>}
+                  <b>{p.name}</b> {p.sample && <Sample />} {gone && <span className="pt-tbd">{p.declined ? 'Not with FX4' : 'Left FX4'}</span>}
                   <small>
                     {p.title || ROLE_LABEL[p.role]}
                     {p.phone ? ` · ${p.phone}` : ' · no cell number yet'}
@@ -658,7 +755,7 @@ export function People() {
                 </>
               )}
 
-              {p.role === 'driver' && editing !== p.id && (
+              {p.role === 'driver' && editing !== p.id && !p.declined && (
                 <details className="pt-leaving">
                   <summary>
                     When a driver leaves · {done} of {LEAVING.length} done
@@ -821,21 +918,30 @@ export function UnitsAdmin() {
         </div>
       )}
       <ul className="pt-peoplecards">
-        {s.units.map((u) => (
-          <li key={u.id} className={u.active === false ? 'pt-card pt-gone' : 'pt-card'}>
+        {[...s.units.filter((u) => u.checked === false), ...s.units.filter((u) => u.checked !== false)].map((u) => (
+          <li key={u.id} className={u.active === false ? 'pt-card pt-gone' : u.checked === false ? 'pt-card pt-newunit' : 'pt-card'}>
             <div className="pt-person-hd">
               <span>
-                <b>{u.label}</b> {u.sample && <Sample />} {u.active === false && <span className="pt-tbd">Hidden from drivers</span>}
+                <b>{u.label}</b> {u.sample && <Sample />} {u.active === false && <span className="pt-tbd">Hidden from drivers</span>}{' '}
+                {u.checked === false && <span className="pt-tbd">New from {u.addedBy ? nameOf(s, u.addedBy) : 'a driver'}</span>}
                 <small>
                   {u.kindLabel} · {u.lock.what} · {u.specs.filter((x) => !x.v).length ? `${u.specs.filter((x) => !x.v).length} specs to fill in` : 'specs filled in'}
                 </small>
               </span>
               {editing !== u.id && (
-                <button className="pt-mini" type="button" onClick={() => setEditing(u.id)}>
-                  Edit
-                </button>
+                <span className="pt-wait-btns">
+                  {u.checked === false && (
+                    <button className="pt-mini pt-keep" type="button" onClick={() => void actions.unitOk(u.id)}>
+                      <Icon name="check" size={16} /> Looks right
+                    </button>
+                  )}
+                  <button className="pt-mini" type="button" onClick={() => setEditing(u.id)}>
+                    Edit
+                  </button>
+                </span>
               )}
             </div>
+            {u.checked === false && editing !== u.id && <p className="pt-fine">Check the number and kind. Saving an edit checks it too; “Sold or out of service” hides a wrong one.</p>}
             {editing === u.id && <UnitForm unit={u} onDone={() => setEditing(null)} />}
           </li>
         ))}
@@ -849,7 +955,7 @@ export function UnitsAdmin() {
 export function Signoffs() {
   const s = usePortal();
   const demo = useDemo();
-  const signers = s.people.filter((p) => p.role !== 'owner' && p.active !== false);
+  const signers = s.people.filter((p) => p.role !== 'owner' && p.active !== false && !p.pending);
   const [adding, setAdding] = useState(false);
   return (
     <Page title="Handbook and sign-offs" back={{ to: '/portal/office', label: 'Office' }} wide>

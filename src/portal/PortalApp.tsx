@@ -9,7 +9,7 @@ import { Sprites } from '../components/Graphics';
 import { FX4Mark } from '../components/Logo';
 import { actions, boot, personOf, toSign, unseenPosts, useMeta, usePortal, when } from './store';
 import { Icon, Page } from './ui';
-import { Home, News, Report, Team, UnitPage, Units, WhoAmI } from './Driver';
+import { Home, Join, News, Report, Team, UnitPage, Units, WhoAmI } from './Driver';
 import { GuideList, GuidePage } from './GuideScreens';
 import { Rules } from './Rules';
 import { AdminHome, Maintenance, OfficeGate, People, Questions, Records, Signoffs, UnitsAdmin } from './Admin';
@@ -67,6 +67,11 @@ export default function PortalApp() {
               <>
                 Office
                 <small>Signed in · Sign out</small>
+              </>
+            ) : m.session.kind === 'pending' ? (
+              <>
+                Waiting
+                <small>Tap to check</small>
               </>
             ) : me ? (
               <>
@@ -128,6 +133,7 @@ export default function PortalApp() {
           <Routes>
             <Route path="/portal" element={<Home />} />
             <Route path="/portal/me" element={<WhoAmI />} />
+            <Route path="/portal/join" element={<Join />} />
             <Route path="/portal/start" element={<StartHere />} />
             <Route path="/portal/units" element={<Units />} />
             <Route path="/portal/unit/:id" element={<UnitPage />} />

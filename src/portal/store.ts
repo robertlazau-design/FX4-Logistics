@@ -2,13 +2,14 @@
 // so the screens don't care where the data lives:
 //
 // - Live: the shared database behind /api/portal (api/portal.ts). Drivers sign in once per
-//   phone with a texted code; Daniel and David sign in to the office side with Google. A
-//   driver's last copy is kept on the phone, so the screens still open with no signal.
+//   phone with a texted code (or ask to join with their name and cell, and wait for the office's
+//   OK); Daniel and David sign in to the office side with Google. A driver's last copy is kept on
+//   the phone, so the screens still open with no signal.
 // - Demo: when the server isn't switched on (no database yet, or `npm run dev`), everything is
 //   saved in this browser only, with sample people and units, so Daniel can click through.
 import { useSyncExternalStore } from 'react';
-import { PEOPLE, RULES, UNITS } from './data';
-import type { CrashInfo, LeavingStep, Person, Report, ReportStatus, Rule, Session, Signoff, State, StateReply, Unit } from './types';
+import { PEOPLE, RULES, UNITS, UNIT_DEFAULTS } from './data';
+import type { AnswerMode, CrashInfo, LeavingStep, Person, Report, ReportStatus, Rule, Session, Signoff, State, StateReply, Unit, UnitKind } from './types';
 
 export * from './types';
 
@@ -60,6 +61,7 @@ function seed(): State {
     ],
     seen: {},
     feedback: [{ guide: 'tandems', helped: false, by: 'd3', at: T0 + DAY + 9_000_000 }],
+    answers: {},
   };
 }
 
@@ -91,7 +93,7 @@ export type Meta = {
   error: string | null;
 };
 
-const EMPTY: State = { v: 3, me: null, people: [], units: [], rules: [], listed: {}, versions: [], signoffs: [], reports: [], leaving: {}, posts: [], seen: {}, feedback: [] };
+const EMPTY: State = { v: 3, me: null, people: [], units: [], rules: [], listed: {}, versions: [], signoffs: [], reports: [], leaving: {}, posts: [], seen: {}, feedback: [], answers: {} };
 const NONE: Session = { kind: 'none' };
 
 let state: State = EMPTY;
@@ -180,12 +182,16 @@ async function refresh() {
     setMeta({ offline: true });
   }
 }
-// Back online: fetch a fresh copy.
-if (typeof window !== 'undefined') window.addEventListener('online', () => isLive() && refresh());
+// Back online: fetch a fresh copy. Someone waiting for the office's OK gets in as soon as they
+// come back to the portal.
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => isLive() && refresh());
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && isLive() && meta.session.kind === 'pending' && refresh());
+}
 
 /* ---------- Talking to the server ---------- */
 
-export type Result = { ok: true; id?: string; last2?: string } | { ok: false; error: string };
+export type Result = { ok: true; id?: string; last2?: string; waiting?: boolean } | { ok: false; error: string };
 
 async function call(op: string, body: unknown = {}, query = ''): Promise<Result> {
   try {
@@ -195,9 +201,9 @@ async function call(op: string, body: unknown = {}, query = ''): Promise<Result>
       headers: { 'content-type': 'application/json', 'x-fx4-portal': '1' },
       body: JSON.stringify(body),
     });
-    const j = (await r.json().catch(() => ({}))) as { error?: string; id?: string; last2?: string };
+    const j = (await r.json().catch(() => ({}))) as { error?: string; id?: string; last2?: string; waiting?: boolean };
     if (!r.ok) return { ok: false, error: j.error ?? 'That didn’t save. Try again.' };
-    return { ok: true, id: j.id, last2: j.last2 };
+    return { ok: true, id: j.id, last2: j.last2, waiting: j.waiting };
   } catch {
     return { ok: false, error: navigator.onLine === false ? 'No signal right now. Try again when you have signal, or call David.' : 'That didn’t reach the office. Try again in a minute.' };
   }
@@ -274,6 +280,30 @@ export const actions = {
     if (r.ok) await refresh();
     return r;
   },
+  // Not on the list yet: name and cell number, then the texted code. Live, the server answers
+  // `waiting` until the office OKs them (or signs them straight in if the number is on the list).
+  // Demo: no text; the request shows on the office side of this same browser.
+  joinSend: (name: string, phone: string): Promise<Result> => {
+    if (!isLive()) return Promise.resolve({ ok: true, last2: phone.replace(/\D/g, '').slice(-2) });
+    return call('join-send', { name, phone });
+  },
+  async joinCheck(name: string, phone: string, code: string, listed: boolean): Promise<Result> {
+    if (!isLive()) {
+      const digits = phone.replace(/\D/g, '').slice(-10);
+      const shown = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+      const had = state.people.find((p) => p.phone === shown && p.active !== false);
+      if (had && !had.pending) {
+        update((s) => ({ ...s, me: had.id, meAt: Date.now() }));
+        return { ok: true, waiting: false };
+      }
+      if (!had) update((s) => ({ ...s, people: [...s.people, { id: `p-${uid()}`, name, role: 'driver', title: '', phone: shown, tel: `tel:+1${digits}`, listed, pending: true, askedAt: Date.now() }] }));
+      return { ok: true, waiting: true };
+    }
+    const r = await call('join-check', { name, phone, code, listed });
+    if (r.ok) await refresh();
+    return r;
+  },
+  refresh: () => (isLive() ? refresh() : Promise.resolve()),
   async officeSignIn(credential: string) {
     const r = await call('office-signin', { credential });
     if (r.ok) await refresh();
@@ -316,6 +346,15 @@ export const actions = {
     if (meta.session.kind === 'none') return update(local); // not signed in: remembered on this phone only
     void save(local, 'seen', { ids });
   },
+  // A truck or trailer that isn't on the list yet, by the number painted on it. It starts with
+  // the usual lock, guides and blank specs for its kind, and shows as new until the office checks it.
+  addUnit: (id: string, kind: UnitKind) => {
+    const d = UNIT_DEFAULTS[kind];
+    const next: Unit = { id, kind, kindLabel: kindLabelOf(kind), label: `${d.short} ${id}`, lock: d.lock, guides: d.guides, specs: d.specs.map((k) => ({ k })), active: true, checked: false, addedBy: state.me ?? undefined };
+    if (!isLive() && state.units.some((u) => u.id === id)) return Promise.resolve<Result>({ ok: false, error: `Unit ${id} is already on the list.` });
+    return save((s) => ({ ...s, units: s.units.some((u) => u.id === id) ? s.units : [...s.units, next] }), 'unit-add', { id, kind });
+  },
+
   feedback: (guide: string, helped: boolean) => {
     const by = viewer(state);
     const local = (s: State) => ({ ...s, feedback: [...s.feedback.filter((f) => !(f.guide === guide && f.by === by)), { guide, helped, by, at: Date.now() }] });
@@ -375,11 +414,27 @@ export const actions = {
       'person-save',
       p,
     ),
+  joinOk: (person: string) => save((s) => ({ ...s, people: s.people.map((p) => (p.id === person ? { ...p, pending: undefined, askedAt: undefined } : p)) }), 'join-ok', { person }),
+  joinNo: (person: string) =>
+    save((s) => ({ ...s, people: s.people.map((p) => (p.id === person ? { ...p, pending: undefined, active: false, declined: true } : p)) }), 'join-no', { person }),
+  unitOk: (id: string) => save((s) => ({ ...s, units: s.units.map((u) => (u.id === id ? { ...u, checked: undefined, addedBy: undefined } : u)) }), 'unit-ok', { id }),
+  // Daniel keeps a standard answer, writes FX4's own, or goes back to the standard one.
+  answer: (key: string, mode: AnswerMode, text = '') =>
+    save(
+      (s) => {
+        const answers = { ...(s.answers ?? {}) };
+        if (mode === 'reset') delete answers[key];
+        else answers[key] = mode === 'change' ? { mode, text, at: Date.now(), by: viewer(s) } : { mode, at: Date.now(), by: viewer(s) };
+        return { ...s, answers };
+      },
+      'answer',
+      { key, mode, text: mode === 'change' ? text : undefined },
+    ),
   phoneOff: (person: string) => save((s) => ({ ...s, devices: (s.devices ?? []).filter((d) => d.person !== person) }), 'phone-off', { person }),
   saveUnit: (u: UnitInput) =>
     save(
       (s) => {
-        const next: Unit = { ...u, kindLabel: kindLabelOf(u.kind) };
+        const next: Unit = { ...u, kindLabel: kindLabelOf(u.kind), checked: undefined, addedBy: undefined };
         return { ...s, units: s.units.some((x) => x.id === u.id) ? s.units.map((x) => (x.id === u.id ? { ...next, sample: x.sample } : x)) : [...s.units, next] };
       },
       'unit-save',

@@ -2,9 +2,12 @@
 //
 // - Records live in Neon Postgres (DATABASE_URL), report photos in a private Vercel Blob store
 //   (BLOB_READ_WRITE_TOKEN), opened only through this function.
-// - Drivers sign in once per phone with a code texted by Twilio Verify. The office (Daniel and
-//   David) signs in with Google; only the accounts in OFFICE_EMAILS get in. Every office action
-//   is checked here, on the server.
+// - Drivers sign in once per phone with a code texted by Twilio Verify. A driver who isn't on the
+//   team list yet asks to join with their name and cell (the texted code proves the number) and
+//   waits for the office's OK. The office (Daniel and David) signs in with Google; only the
+//   accounts in OFFICE_EMAILS get in. Every office action is checked here, on the server.
+// - The portal fills itself in as it's used: drivers add a truck or trailer by the number
+//   painted on it (the office checks it), and the office keeps or changes each standard answer.
 // - Nothing is ever deleted: drivers can add records, the office can update them, and every
 //   change goes in the change log. Lock codes never go in the portal.
 // - Without DATABASE_URL and SESSION_SECRET the portal stays the in-browser demo.
@@ -15,6 +18,8 @@ import { neon } from '@neondatabase/serverless';
 import { get as blobGet, put as blobPut } from '@vercel/blob';
 import { SignJWT, createRemoteJWKSet, jwtVerify } from 'jose';
 import type {
+  Answer,
+  AnswerMode,
   CrashInfo,
   Device,
   Feedback,
@@ -65,6 +70,15 @@ const UNIT_LIST: { kind: UnitKind; label: string }[] = [
   { kind: 'dryvan', label: 'Dry van' },
 ];
 const STEPS: LeavingStep[] = ['codes', 'keys', 'fuel', 'files', 'phone'];
+// What a unit a driver adds starts with. Same as UNIT_DEFAULTS in src/portal/data.ts (a test keeps
+// them in step); copied here so this file imports only npm packages.
+export const UNIT_START: Record<UnitKind, { short: string; guides: string[]; specs: string[]; lock: { what: string; how: string } }> = {
+  truck: { short: 'Truck', guides: ['pre-trip', 'hook-up', 'drop', 'fuel', 'inspection', 'eld', 'breakdown', 'chains'], specs: ['Make and year', 'Plate', 'ELD', 'Fuel card'], lock: { what: 'Truck keys', how: 'Ask David where the keys are.' } },
+  flatbed: { short: 'Flatbed', guides: ['open-trailer', 'hook-up', 'secure', 'drop'], specs: ['Length', 'Axles', 'Empty weight', 'Plate'], lock: { what: 'Kingpin lock when parked', how: 'Call David for the code or key before you hook up.' } },
+  stepdeck: { short: 'Step deck', guides: ['open-trailer', 'hook-up', 'secure', 'drop'], specs: ['Length', 'Axles', 'Empty weight', 'Plate'], lock: { what: 'Kingpin lock when parked', how: 'Call David for the code or key before you hook up.' } },
+  dryvan: { short: 'Dry van', guides: ['open-trailer', 'tandems', 'hook-up', 'drop'], specs: ['Length', 'Axles', 'Empty weight', 'Plate'], lock: { what: 'Padlock on the rear doors', how: 'Call David for the code. Never write it down or pass it on.' } },
+};
+const MODES: AnswerMode[] = ['keep', 'change', 'reset'];
 const IMAGE_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
 const COOKIE = '__Host-fx4p';
@@ -75,7 +89,9 @@ const DRIVER_DAYS = 400; // browsers cap cookies near 400 days
 const OFFICE_DAYS = 7;
 const MAX_PHOTOS = 6;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-const SCHEMA = '1';
+const SCHEMA = '2';
+const MAX_WAITING = 25; // join requests waiting for the office at once
+const MAX_UNCHECKED = 30; // units drivers added that the office hasn't checked yet
 
 class Fail extends Error {
   constructor(
@@ -118,6 +134,8 @@ const usState = (v: unknown) => {
   const t = str(v, 'State', 2, 2).toUpperCase();
   return /^[A-Z]{2}$/.test(t) ? t : fail(400, 'Use the 2-letter state, like OR.');
 };
+const unitNo = (v: unknown) =>
+  typeof v === 'string' && /^[A-Za-z0-9-]{1,12}$/.test(v.trim()) ? v.trim() : fail(400, 'Use the unit number painted on it: letters, numbers and dashes.');
 const id = (v: unknown, name: string) => (typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : fail(400, `${name} is missing.`));
 
 // A US cell number, stored as +1XXXXXXXXXX (what Twilio needs).
@@ -155,6 +173,12 @@ const DDL = [
   `CREATE TABLE IF NOT EXISTS attempts (id bigserial PRIMARY KEY, kind text NOT NULL, key text NOT NULL, at float8 NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS attempts_kind_key_at ON attempts (kind, key, at)`,
   `CREATE TABLE IF NOT EXISTS changes (id bigserial PRIMARY KEY, at float8 NOT NULL, actor text NOT NULL, op text NOT NULL, target text, detail jsonb)`,
+  // Schema 2 (Nov 30, 2026): asking to join, units drivers add, and FX4's answers.
+  `ALTER TABLE people ADD COLUMN IF NOT EXISTS pending boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE people ADD COLUMN IF NOT EXISTS declined_at float8`,
+  `ALTER TABLE units ADD COLUMN IF NOT EXISTS checked boolean NOT NULL DEFAULT true`,
+  `ALTER TABLE units ADD COLUMN IF NOT EXISTS added_by text`,
+  `CREATE TABLE IF NOT EXISTS answers (id bigserial PRIMARY KEY, key text NOT NULL, mode text NOT NULL, text text, at float8 NOT NULL, by text NOT NULL)`,
 ];
 
 async function migrate(db: Db) {
@@ -170,7 +194,12 @@ async function migrate(db: Db) {
 
 /* ---------- Sessions ---------- */
 
-type Auth = { kind: 'none' } | { kind: 'driver'; person: string; device: string; deviceAt: number } | { kind: 'office'; email: string };
+// pending: asked to join and checked by text code, but the office hasn't OK'd them yet.
+type Auth =
+  | { kind: 'none' }
+  | { kind: 'driver'; person: string; device: string; deviceAt: number }
+  | { kind: 'pending'; person: string; device: string }
+  | { kind: 'office'; email: string };
 
 const officeList = (env: Env) =>
   (env.OFFICE_EMAILS ?? '')
@@ -208,19 +237,21 @@ async function authOf(req: Request, d: Deps): Promise<Auth> {
   }
   if (claims.k === 'o' && typeof claims.e === 'string') return officeList(d.env).includes(claims.e) ? { kind: 'office', email: claims.e } : { kind: 'none' };
   if (claims.k === 'd' && typeof claims.dev === 'string') {
-    const r = await d.db.q(`SELECT d.person, d.at, d.seen FROM devices d JOIN people p ON p.id = d.person WHERE d.id = $1 AND d.off_at IS NULL AND p.active`, [claims.dev]);
+    const r = await d.db.q(`SELECT d.person, d.at, d.seen, p.pending FROM devices d JOIN people p ON p.id = d.person WHERE d.id = $1 AND d.off_at IS NULL AND p.active`, [claims.dev]);
     if (!r[0]) return { kind: 'none' };
     if (d.now() - r[0].seen > HOUR) await d.db.q(`UPDATE devices SET seen = $2 WHERE id = $1`, [claims.dev, d.now()]);
+    if (r[0].pending) return { kind: 'pending', person: r[0].person, device: claims.dev };
     return { kind: 'driver', person: r[0].person, device: claims.dev, deviceAt: r[0].at };
   }
   return { kind: 'none' };
 }
 
-const actorOf = (a: Auth) => (a.kind === 'office' ? `office:${a.email}` : a.kind === 'driver' ? a.person : 'anyone');
+const actorOf = (a: Auth) => (a.kind === 'office' ? `office:${a.email}` : a.kind === 'driver' || a.kind === 'pending' ? a.person : 'anyone');
 const viewerOf = (a: Auth) => (a.kind === 'office' ? `office:${a.email}` : a.kind === 'driver' ? a.person : '');
+const WAITING = 'The office hasn’t OK’d you yet. You can use the guides until they do.';
 const needOffice = (a: Auth) => (a.kind === 'office' ? a : fail(403, 'Only the office can do that. Sign in on the office side.'));
-const needDriver = (a: Auth) => (a.kind === 'driver' ? a : fail(401, 'Sign in on this phone first.'));
-const needSignedIn = (a: Auth) => (a.kind === 'none' ? fail(401, 'Sign in on this phone first.') : a);
+const needDriver = (a: Auth) => (a.kind === 'driver' ? a : a.kind === 'pending' ? fail(403, WAITING) : fail(401, 'Sign in on this phone first.'));
+const needSignedIn = (a: Auth) => (a.kind === 'office' || a.kind === 'driver' ? a : a.kind === 'pending' ? fail(403, WAITING) : fail(401, 'Sign in on this phone first.'));
 
 async function log(d: Deps, a: Auth, op: string, target: string | null, detail: unknown = null) {
   await d.db.q(`INSERT INTO changes (at, actor, op, target, detail) VALUES ($1, $2, $3, $4, $5)`, [d.now(), actorOf(a), op, target, detail === null ? null : JSON.stringify(detail)]);
@@ -249,11 +280,36 @@ function personOut(r: Row, view: 'none' | 'driver' | 'office'): Person {
     p.phone = display(r.phone);
     p.tel = `tel:${r.phone}`;
   }
-  if (view === 'office') p.active = r.active;
+  if (view === 'office') {
+    p.active = r.active;
+    if (r.pending) {
+      p.pending = true;
+      p.askedAt = r.created_at;
+    }
+    if (r.declined_at) p.declined = true;
+  }
   return p;
 }
 
-const unitOut = (r: Row): Unit => ({ id: r.id, label: r.label, kind: r.kind, kindLabel: kindLabel(r.kind), lock: r.lock, guides: r.guides, specs: r.specs, active: r.active });
+const unitOut = (r: Row): Unit => {
+  const u: Unit = { id: r.id, label: r.label, kind: r.kind, kindLabel: kindLabel(r.kind), lock: r.lock, guides: r.guides, specs: r.specs, active: r.active };
+  if (r.checked === false) {
+    u.checked = false;
+    if (r.added_by) u.addedBy = r.added_by;
+  }
+  return u;
+};
+
+// FX4's answers: the newest entry for each question wins; "reset" goes back to the standard answer.
+async function answersOut(d: Deps) {
+  const rows = await d.db.q(`SELECT key, mode, text, at, by FROM answers ORDER BY id`);
+  const out: Record<string, Answer> = {};
+  for (const r of rows) {
+    if (r.mode === 'reset') delete out[r.key];
+    else out[r.key] = r.mode === 'change' ? { mode: 'change', text: r.text, at: r.at, by: r.by } : { mode: 'keep', at: r.at, by: r.by };
+  }
+  return out;
+}
 
 function reportOut(r: Row, photos: Row[], showPhotos: boolean): Report {
   const mine = photos.filter((p) => p.report === r.id);
@@ -273,20 +329,22 @@ async function rulesOut(d: Deps) {
   return { rules, versions };
 }
 
-const empty = (): State => ({ v: 3, me: null, meAt: null, people: [], units: [], rules: [], listed: {}, versions: [], signoffs: [], reports: [], leaving: {}, posts: [], seen: {}, feedback: [] });
+const empty = (): State => ({ v: 3, me: null, meAt: null, people: [], units: [], rules: [], listed: {}, versions: [], signoffs: [], reports: [], leaving: {}, posts: [], seen: {}, feedback: [], answers: {} });
 
 async function stateFor(d: Deps, a: Auth): Promise<State> {
   const s = empty();
-  if (a.kind === 'none') {
-    // The sign-in screen: names to pick from, and nothing else.
-    const rows = await d.db.q(`SELECT * FROM people WHERE active AND role <> 'owner' ORDER BY name`);
+  if (a.kind === 'none' || a.kind === 'pending') {
+    // The sign-in screen: names to pick from, and nothing else. Someone waiting for the office's
+    // OK sees the same (and the guides, which are open to anyone with the link).
+    const rows = await d.db.q(`SELECT * FROM people WHERE active AND NOT pending AND role <> 'owner' ORDER BY name`);
     s.people = rows.map((r) => personOut(r, 'none'));
     return s;
   }
   const office = a.kind === 'office';
   const view = office ? 'office' : 'driver';
+  s.answers = await answersOut(d);
   const [people, units, posts, photos] = await Promise.all([
-    d.db.q(office ? `SELECT * FROM people ORDER BY active DESC, name` : `SELECT * FROM people WHERE active ORDER BY name`),
+    d.db.q(office ? `SELECT * FROM people ORDER BY active DESC, name` : `SELECT * FROM people WHERE active AND NOT pending ORDER BY name`),
     d.db.q(office ? `SELECT * FROM units ORDER BY id` : `SELECT * FROM units WHERE active ORDER BY id`),
     d.db.q(`SELECT * FROM posts ORDER BY at DESC LIMIT 100`),
     d.db.q(office ? `SELECT id, report, by FROM photos ORDER BY at` : `SELECT id, report, by FROM photos WHERE by = $1 ORDER BY at`, office ? [] : [a.person]),
@@ -372,6 +430,7 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
   async 'code-send'({ req, d }, b) {
     const p = await personRow(d, b.person);
     if (!p.active || p.role === 'owner') fail(400, 'That name signs in on the office side.');
+    if (p.pending) fail(400, 'The office hasn’t OK’d that name yet.');
     if (!p.phone) fail(400, 'There’s no cell number on file for that name yet. Call the office.');
     if (!d.sms) fail(503, 'Text codes aren’t switched on yet. Call the office.');
     await limit(d, 'send', p.id, 3, 15 * MIN, 'That’s 3 codes in 15 minutes. Wait a bit, or call the office.');
@@ -391,7 +450,7 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     const p = await personRow(d, b.person);
     const code = typeof b.code === 'string' ? b.code.trim() : '';
     if (!/^\d{4,10}$/.test(code)) fail(400, 'Type the numbers from the text.');
-    if (!p.active || !p.phone || p.role === 'owner') fail(400, 'That name can’t sign in here.');
+    if (!p.active || !p.phone || p.role === 'owner' || p.pending) fail(400, 'That name can’t sign in here.');
     if (!d.sms) fail(503, 'Text codes aren’t switched on yet. Call the office.');
     await limit(d, 'check', p.id, 10, HOUR, 'Too many tries. Wait an hour, or call the office.');
     await attempt(d, 'check', p.id);
@@ -426,8 +485,77 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     return json({ ok: true }, 200, { 'set-cookie': setCookie(cookie, OFFICE_DAYS) });
   },
 
+  // Not on the team list yet: a driver types their name and cell number. The code texted to that
+  // number proves it's theirs; then they wait for the office's OK. If the number already belongs
+  // to someone on the team, the same code simply signs them in.
+  async 'join-send'({ req, d }, b) {
+    str(b.name, 'Your name', 2, 80);
+    const phone = e164(str(b.phone, 'Your cell number', 7, 20));
+    if (!d.sms) fail(503, 'Text codes aren’t switched on yet. Call the office.');
+    await limit(d, 'send', phone, 3, 15 * MIN, 'That’s 3 codes in 15 minutes. Wait a bit, or call the office.');
+    await limit(d, 'send', phone, 10, DAY, 'Too many codes today for that number. Call the office.');
+    await limit(d, 'send-ip', ipOf(req), 20, HOUR, 'Too many codes from here. Try again in an hour, or call the office.');
+    const known = await d.db.q(`SELECT 1 FROM people WHERE phone = $1 AND active`, [phone]);
+    if (!known.length) {
+      const w = await d.db.q(`SELECT count(*)::int AS n FROM people WHERE pending AND active`);
+      if (w[0].n >= MAX_WAITING) fail(429, 'Too many people are waiting for the office right now. Call the office.');
+    }
+    await attempt(d, 'send', phone);
+    await attempt(d, 'send-ip', ipOf(req));
+    try {
+      await d.sms!.send(phone);
+    } catch {
+      fail(502, 'The text didn’t go out. Try again in a minute, or call the office.');
+    }
+    return json({ ok: true, last2: phone.slice(-2) });
+  },
+
+  async 'join-check'({ d }, b) {
+    const name = str(b.name, 'Your name', 2, 80);
+    const phone = e164(str(b.phone, 'Your cell number', 7, 20));
+    const code = typeof b.code === 'string' ? b.code.trim() : '';
+    if (!/^\d{4,10}$/.test(code)) fail(400, 'Type the numbers from the text.');
+    if (!d.sms) fail(503, 'Text codes aren’t switched on yet. Call the office.');
+    await limit(d, 'check', phone, 10, HOUR, 'Too many tries. Wait an hour, or call the office.');
+    await attempt(d, 'check', phone);
+    let ok = false;
+    try {
+      ok = await d.sms!.check(phone, code);
+    } catch {
+      fail(502, 'Couldn’t check the code just now. Try again in a minute.');
+    }
+    if (!ok) fail(400, 'That code doesn’t match, or it ran out. Check the text, or send a new code.');
+    // Someone already on the list (or already waiting) with this number: that's them.
+    const had = await d.db.q(`SELECT * FROM people WHERE phone = $1 AND active ORDER BY pending, created_at LIMIT 1`, [phone]);
+    let p = had[0];
+    if (p?.role === 'owner') fail(400, 'That number signs in on the office side.');
+    if (!p) {
+      const w = await d.db.q(`SELECT count(*)::int AS n FROM people WHERE pending AND active`);
+      if (w[0].n >= MAX_WAITING) fail(429, 'Too many people are waiting for the office right now. Call the office.');
+      p = { id: rid('p_'), name, pending: true };
+      await d.db.q(`INSERT INTO people (id, name, role, title, phone, listed, active, pending, created_at) VALUES ($1, $2, 'driver', '', $3, $4, true, true, $5)`, [
+        p.id, name, phone, bool(b.listed), d.now(),
+      ]);
+      await log(d, { kind: 'pending', person: p.id, device: '' }, 'join-ask', p.id, { name, listed: bool(b.listed) });
+      if (d.mail) {
+        const base = (d.env.PORTAL_URL ?? 'https://www.fx4logistics.com').replace(/\/$/, '');
+        const text = [`${name} asked to join the FX4 team portal from (•••) •••-••${phone.slice(-2)}.`, '', `OK them, or say they’re not with FX4: ${base}/portal/office/team`, '', 'Sent by the FX4 team portal.'].join('\n');
+        try {
+          await d.mail.send(`FX4 portal: ${name} asked to join`, text);
+        } catch (e) {
+          await log(d, { kind: 'none' }, 'alert-failed', p.id, { error: String(e).slice(0, 200) });
+        }
+      }
+    }
+    const dev = token();
+    await d.db.q(`INSERT INTO devices (id, person, at, seen) VALUES ($1, $2, $3, $3)`, [dev, p.id, d.now()]);
+    await log(d, { kind: p.pending ? 'pending' : 'driver', person: p.id, device: dev, deviceAt: d.now() }, 'phone-on', p.id);
+    const cookie = await sign(d.env, { k: 'd', dev }, DRIVER_DAYS, d.now());
+    return json({ ok: true, waiting: !!p.pending }, 200, { 'set-cookie': setCookie(cookie, DRIVER_DAYS) });
+  },
+
   async signout({ d, a }) {
-    if (a.kind === 'driver') {
+    if (a.kind === 'driver' || a.kind === 'pending') {
       await d.db.q(`UPDATE devices SET off_at = $2, off_by = 'self' WHERE id = $1`, [a.device, d.now()]);
       await log(d, a, 'phone-off', a.person, { by: 'self' });
     }
@@ -497,6 +625,27 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     const guide = id(b.guide, 'Guide');
     await d.db.q(`INSERT INTO feedback (guide, person, helped, at) VALUES ($1, $2, $3, $4) ON CONFLICT (guide, person) DO UPDATE SET helped = $3, at = $4`, [guide, who, bool(b.helped), d.now()]);
     return json({ ok: true });
+  },
+
+  // A driver adds a truck or trailer that isn't on the list yet, by the number painted on it. It
+  // starts with the usual lock, guides and blank specs for its kind, and shows as new until the
+  // office checks it.
+  async 'unit-add'({ d, a }, b) {
+    const me = needDriver(a);
+    const uid = unitNo(b.id);
+    const kind = oneOf(b.kind, UNIT_LIST.map((u) => u.kind), 'Kind');
+    const had = await d.db.q(`SELECT active FROM units WHERE id = $1`, [uid]);
+    if (had.length) fail(409, had[0].active ? `Unit ${uid} is already on the list.` : `Unit ${uid} is switched off. Call the office.`);
+    const waiting = await d.db.q(`SELECT count(*)::int AS n FROM units WHERE NOT checked AND active`);
+    if (waiting[0].n >= MAX_UNCHECKED) fail(429, 'The office has a lot of new units to check first. Call David.');
+    await limit(d, 'unit-add', me.person, 10, DAY, 'That’s a lot of new units for one day. Call David.');
+    await attempt(d, 'unit-add', me.person);
+    const def = UNIT_START[kind];
+    await d.db.q(`INSERT INTO units (id, label, kind, lock, guides, specs, active, created_at, checked, added_by) VALUES ($1, $2, $3, $4, $5, $6, true, $7, false, $8)`, [
+      uid, `${def.short} ${uid}`, kind, JSON.stringify(def.lock), JSON.stringify(def.guides), JSON.stringify(def.specs.map((k) => ({ k }))), d.now(), me.person,
+    ]);
+    await log(d, a, 'unit-add', uid, { kind, by: 'driver' });
+    return json({ ok: true, id: uid });
   },
 
   /* The office */
@@ -585,6 +734,49 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     return json({ ok: true, rule, version });
   },
 
+  async 'join-ok'({ d, a }, b) {
+    needOffice(a);
+    const p = await personRow(d, b.person);
+    if (!p.pending) fail(400, 'They’re not waiting.');
+    await d.db.q(`UPDATE people SET pending = false WHERE id = $1`, [p.id]);
+    await log(d, a, 'join-ok', p.id, { name: p.name });
+    return json({ ok: true });
+  },
+
+  // Not with FX4: they come off the waiting list and their phone is switched off. The row stays,
+  // like everything else.
+  async 'join-no'({ d, a }, b) {
+    needOffice(a);
+    const p = await personRow(d, b.person);
+    if (!p.pending) fail(400, 'They’re not waiting.');
+    await d.db.q(`UPDATE people SET pending = false, active = false, left_at = $2, declined_at = $2 WHERE id = $1`, [p.id, d.now()]);
+    await d.db.q(`UPDATE devices SET off_at = $2, off_by = $3 WHERE person = $1 AND off_at IS NULL`, [p.id, d.now(), actorOf(a)]);
+    await log(d, a, 'join-no', p.id, { name: p.name });
+    return json({ ok: true });
+  },
+
+  async 'unit-ok'({ d, a }, b) {
+    needOffice(a);
+    const uid = unitNo(b.id);
+    const r = await d.db.q(`UPDATE units SET checked = true WHERE id = $1 RETURNING id`, [uid]);
+    if (!r.length) fail(404, 'That unit isn’t on the list.');
+    await log(d, a, 'unit-ok', uid);
+    return json({ ok: true });
+  },
+
+  // Daniel's answer to a "Standard, to confirm" or "From Daniel" question: keep the standard
+  // answer, change it, or go back to the standard one. Every answer stays in the table.
+  async answer({ d, a }, b) {
+    needOffice(a);
+    const key = typeof b.key === 'string' && /^[a-z0-9][a-z0-9._-]{0,99}$/.test(b.key) ? b.key : fail(400, 'Which question is that?');
+    const mode = oneOf(b.mode, MODES, 'Answer');
+    const text = mode === 'change' ? str(b.text, 'FX4’s answer', 2, 1000) : null;
+    if (text && looksLikeACode(text)) fail(400, 'Codes never go in the portal. Say who to call for it instead.');
+    await d.db.q(`INSERT INTO answers (key, mode, text, at, by) VALUES ($1, $2, $3, $4, $5)`, [key, mode, text, d.now(), actorOf(a)]);
+    await log(d, a, 'answer', key, { mode });
+    return json({ ok: true });
+  },
+
   async 'person-save'({ d, a }, b) {
     needOffice(a);
     const name = str(b.name, 'Name', 1, 80);
@@ -619,7 +811,7 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
 
   async 'unit-save'({ d, a }, b) {
     needOffice(a);
-    const uid = typeof b.id === 'string' && /^[A-Za-z0-9-]{1,12}$/.test(b.id.trim()) ? b.id.trim() : fail(400, 'Use the unit number painted on it: letters, numbers and dashes.');
+    const uid = unitNo(b.id);
     const kind = oneOf(b.kind, UNIT_LIST.map((u) => u.kind), 'Kind');
     const label = str(b.label, 'Name on the screen', 1, 40);
     const l = (b.lock ?? {}) as Body;
@@ -637,8 +829,8 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     const had = await d.db.q(`SELECT 1 FROM units WHERE id = $1`, [uid]);
     if (had.length && b.isNew === true) fail(409, `There’s already a unit ${uid}.`);
     await d.db.q(
-      `INSERT INTO units (id, label, kind, lock, guides, specs, active, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       ON CONFLICT (id) DO UPDATE SET label = $2, kind = $3, lock = $4, guides = $5, specs = $6, active = $7`,
+      `INSERT INTO units (id, label, kind, lock, guides, specs, active, created_at, checked) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
+       ON CONFLICT (id) DO UPDATE SET label = $2, kind = $3, lock = $4, guides = $5, specs = $6, active = $7, checked = true`,
       [uid, label, kind, JSON.stringify(lock), JSON.stringify(guides), JSON.stringify(specs), active, d.now()],
     );
     await log(d, a, had.length ? 'unit' : 'unit-add', uid, { label, kind, active });
@@ -750,7 +942,14 @@ export function createPortal(d: Deps) {
       const c: Ctx = { req, d, a, url };
       if (req.method === 'GET') {
         if (op === 'state') {
-          const session: Session = a.kind === 'office' ? { kind: 'office', email: a.email } : a.kind === 'driver' ? { kind: 'driver', person: a.person } : { kind: 'none' };
+          const session: Session =
+            a.kind === 'office'
+              ? { kind: 'office', email: a.email }
+              : a.kind === 'driver'
+                ? { kind: 'driver', person: a.person }
+                : a.kind === 'pending'
+                  ? { kind: 'pending', person: a.person, name: (await d.db.q(`SELECT name FROM people WHERE id = $1`, [a.person]))[0]?.name ?? '' }
+                  : { kind: 'none' };
           const reply: StateReply = {
             mode: 'live',
             session,

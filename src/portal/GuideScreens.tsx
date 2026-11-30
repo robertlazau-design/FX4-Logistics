@@ -1,10 +1,12 @@
-// The guide list and one guide: numbered steps, each with a photo slot and a line of context,
-// plus the tiedown calculator on "Secure the load".
+// The guide list and one guide: numbered steps, each with its photo and a line of context, plus
+// the tiedown calculator on "Secure the load". Live, a step without its photo yet shows no
+// photo spot; the demo shows the labeled frame so Daniel sees what's still to shoot.
 import { useId, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { GUIDES, guideBySlug, minTiedowns, type Guide } from './guides';
-import { actions, usePortal, viewer } from './store';
-import { CallDavid, Icon, Page, PhotoSlot, Std, Tbd } from './ui';
+import { actions, useMeta, usePortal, viewer } from './store';
+import { CallDavid, Icon, Page, PhotoSlot } from './ui';
+import { FromFx4, guideKey, stepKey } from './answers';
 
 const REPORT_LABEL: Partial<Record<NonNullable<Guide['report']>, string>> = {
   Crash: 'Report the crash',
@@ -38,7 +40,7 @@ export function GuideList() {
           </ul>
         </section>
       ))}
-      <p className="pt-fine">Photos for each step get taken on FX4’s own trucks. Videos can go in the same spots later.</p>
+      {useMeta().mode !== 'live' && <p className="pt-fine">Photos for each step get taken on FX4’s own trucks. Videos can go in the same spots later.</p>}
     </Page>
   );
 }
@@ -47,6 +49,7 @@ export function GuidePage() {
   const { slug } = useParams();
   const g = guideBySlug(slug);
   const s = usePortal();
+  const demo = useMeta().mode !== 'live';
   const mine = g ? s.feedback.find((f) => f.guide === g.slug && f.by === viewer(s)) : undefined;
   if (!g)
     return (
@@ -63,8 +66,8 @@ export function GuidePage() {
       {g.calculator && <Calculator />}
       <ol className="pt-steps">
         {g.steps.map((st, i) => (
-          <li key={st.title} className="pt-step">
-            <PhotoSlot caption={st.photo} />
+          <li key={st.title} className={st.img || demo ? 'pt-step' : 'pt-step no-photo'}>
+            {st.img ? <img className="pt-stepimg" src={st.img} alt={st.photo} loading="lazy" /> : demo && <PhotoSlot caption={st.photo} />}
             <div className="pt-step-body">
               <span className="pt-step-n" aria-hidden="true">
                 Step {i + 1}
@@ -76,11 +79,7 @@ export function GuidePage() {
                   <b>{st.note.label}:</b> {st.note.text}
                 </p>
               )}
-              {st.daniel && (
-                <p className="pt-fx4 pt-step-fx4">
-                  {st.std ? <Std /> : <Tbd>From Daniel</Tbd>} {st.std ?? st.daniel}
-                </p>
-              )}
+              {st.daniel && <FromFx4 className="pt-fx4 pt-step-fx4" k={stepKey(g, st)} daniel={st.daniel} std={st.std} hold={st.hold} />}
             </div>
           </li>
         ))}
@@ -102,11 +101,7 @@ export function GuidePage() {
           ))}
         </ul>
       )}
-      {g.fx4 && (
-        <p className="pt-fx4">
-          {g.fx4Std ? <Std /> : <Tbd>From Daniel</Tbd>} {g.fx4Std ?? g.fx4}
-        </p>
-      )}
+      {g.fx4 && <FromFx4 k={guideKey(g)} daniel={g.fx4} std={g.fx4Std} hold={g.fx4Hold} />}
       <p className="pt-source">Based on: {g.source}</p>
 
       <div className="pt-card pt-stuck">

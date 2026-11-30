@@ -260,3 +260,139 @@ describe('units', () => {
     expect(r.status).toBe(400);
   });
 });
+
+describe('asking to join', () => {
+  const join = async (name = 'Ray New', phone = '(503) 555-0199', listed = false) => {
+    expect((await post('join-send', { name, phone })).status).toBe(200);
+    const r = await post('join-check', { name, phone, code: '123456', listed });
+    expect(r.status).toBe(200);
+    return { cookie: cookieOf(r), body: (await r.json()) as { waiting: boolean } };
+  };
+
+  it('waits for the office’s OK, then lets them in', async () => {
+    const { cookie, body } = await join('Ray New', '(503) 555-0199', true);
+    expect(body.waiting).toBe(true);
+    expect(texts).toEqual(['+15035550199']);
+    expect(mails[0].subject).toContain('Ray New asked to join');
+    let s = await state(cookie);
+    expect(s.session).toMatchObject({ kind: 'pending', name: 'Ray New' });
+    expect(s.state.people).toEqual([]); // not on the sign-in list yet
+    expect(s.state.answers).toEqual({});
+    expect((await post('report', { unit: '101', kind: 'Defect', text: 'Marker light out' }, cookie)).status).toBe(403);
+    expect((await post('feedback', { guide: 'tandems', helped: true }, cookie)).status).toBe(403);
+
+    const o = await office();
+    const ray = (await state(o)).state.people.find((p) => p.pending)!;
+    expect(ray).toMatchObject({ name: 'Ray New', pending: true, listed: true, phone: '(503) 555-0199' });
+    expect((await post('join-ok', { person: ray.id }, cookie)).status).toBe(403);
+    expect((await post('join-ok', { person: ray.id }, o)).status).toBe(200);
+    expect((await post('join-ok', { person: ray.id }, o)).status).toBe(400);
+
+    s = await state(cookie); // the same phone, now in
+    expect(s.session).toEqual({ kind: 'driver', person: ray.id });
+    expect(s.state.me).toBe(ray.id);
+    expect((await state()).state.people.map((p) => p.name)).toEqual(['Ray New']);
+  });
+
+  it('turning someone down switches their phone off and keeps the row', async () => {
+    const { cookie } = await join();
+    const o = await office();
+    const ray = (await state(o)).state.people[0];
+    expect((await post('join-no', { person: ray.id }, o)).status).toBe(200);
+    expect((await state(cookie)).session.kind).toBe('none');
+    expect((await state(o)).state.people[0]).toMatchObject({ active: false, declined: true });
+    expect((await state()).state.people).toEqual([]);
+  });
+
+  it('signs someone already on the list straight in with their number', async () => {
+    const o = await office();
+    const sam = await addDriver(o, 'Sam Driver', '(503) 555-0101');
+    const { cookie, body } = await join('Sam D', '503-555-0101');
+    expect(body.waiting).toBe(false);
+    expect((await state(cookie)).session).toEqual({ kind: 'driver', person: sam });
+    expect((await state(o)).state.people).toHaveLength(1); // no second Sam
+    expect(mails).toHaveLength(0);
+  });
+
+  it('a waiting driver on a new phone stays one request', async () => {
+    await join();
+    now += 20 * 60_000;
+    const again = await join();
+    expect(again.body.waiting).toBe(true);
+    expect((await state(await office())).state.people).toHaveLength(1);
+  });
+
+  it('checks the code and limits the texts', async () => {
+    expect((await post('join-send', { name: 'R', phone: '(503) 555-0199' })).status).toBe(400); // name too short
+    expect((await post('join-send', { name: 'Ray', phone: '555-0199' })).status).toBe(400);
+    for (let i = 0; i < 3; i++) expect((await post('join-send', { name: 'Ray', phone: '(503) 555-0199' })).status).toBe(200);
+    expect((await post('join-send', { name: 'Ray', phone: '(503) 555-0199' })).status).toBe(429);
+    expect((await post('join-check', { name: 'Ray', phone: '(503) 555-0199', code: '000000' })).status).toBe(400);
+    expect((await state(await office())).state.people).toEqual([]);
+  });
+
+  it('caps how many can wait at once', async () => {
+    for (let i = 0; i < 25; i++) {
+      const phone = `(503) 555-${String(1000 + i)}`;
+      expect((await post('join-send', { name: `Person ${i}`, phone }, '', { 'x-fx4-portal': '1', 'content-type': 'application/json', 'x-forwarded-for': `10.0.0.${i}` })).status).toBe(200);
+      expect((await post('join-check', { name: `Person ${i}`, phone, code: '123456' })).status).toBe(200);
+    }
+    expect((await post('join-send', { name: 'One more', phone: '(503) 555-2000' })).status).toBe(429);
+  });
+});
+
+describe('units drivers add', () => {
+  it('adds a unit with the usual lock and guides, shown as new until the office checks it', async () => {
+    const o = await office();
+    const sam = await addDriver(o);
+    const c = await driver(sam);
+    expect((await post('unit-add', { id: '305', kind: 'dryvan' })).status).toBe(401);
+    expect((await post('unit-add', { id: '3 05', kind: 'dryvan' }, c)).status).toBe(400);
+    expect((await post('unit-add', { id: '305', kind: 'dryvan' }, c)).status).toBe(200);
+    expect((await post('unit-add', { id: '305', kind: 'flatbed' }, c)).status).toBe(409);
+    const u = (await state(c)).state.units[0];
+    expect(u).toMatchObject({ id: '305', label: 'Dry van 305', kind: 'dryvan', checked: false, addedBy: sam, lock: { what: 'Padlock on the rear doors' } });
+    expect(u.guides).toContain('tandems');
+    expect(u.specs.every((x) => !x.v)).toBe(true);
+    // A report on it works right away.
+    expect((await post('report', { unit: '305', kind: 'Defect', text: 'Door seal torn.' }, c)).status).toBe(200);
+
+    expect((await post('unit-ok', { id: '305' }, c)).status).toBe(403);
+    expect((await post('unit-ok', { id: '305' }, o)).status).toBe(200);
+    expect((await state(o)).state.units[0].checked).toBeUndefined();
+  });
+
+  it('the office saving a unit checks it', async () => {
+    const o = await office();
+    const c = await driver(await addDriver(o));
+    await post('unit-add', { id: '102', kind: 'truck' }, c);
+    await post('unit-save', { id: '102', label: 'Truck 102', kind: 'truck', lock: { what: 'Truck keys', how: 'Ask David.' }, guides: ['pre-trip'], specs: [{ k: 'Plate', v: 'ABC123' }] }, o);
+    expect((await state(c)).state.units[0]).toMatchObject({ id: '102', specs: [{ k: 'Plate', v: 'ABC123' }] });
+    expect((await state(c)).state.units[0].checked).toBeUndefined();
+  });
+
+  it('starts units the same way as the office form', async () => {
+    const { UNIT_START } = await import('../api/portal');
+    const { UNIT_DEFAULTS } = await import('../src/portal/data');
+    for (const k of Object.keys(UNIT_DEFAULTS) as (keyof typeof UNIT_DEFAULTS)[]) expect(UNIT_START[k]).toEqual(UNIT_DEFAULTS[k]);
+  });
+});
+
+describe('FX4’s answers', () => {
+  it('the office keeps or changes an answer; drivers see it, signed-out phones don’t', async () => {
+    const o = await office();
+    const c = await driver(await addDriver(o));
+    expect((await post('answer', { key: 'start.pay', mode: 'keep' }, c)).status).toBe(403);
+    expect((await post('answer', { key: 'start.pay', mode: 'keep' }, o)).status).toBe(200);
+    expect((await post('answer', { key: 'guide.receipts.send-it-in', mode: 'change', text: 'Every Friday, with your paycheck.' }, o)).status).toBe(200);
+    expect((await post('answer', { key: 'start.yard', mode: 'change', text: 'Gate code is 4521' }, o)).status).toBe(400);
+    expect((await post('answer', { key: 'Bad Key!', mode: 'keep' }, o)).status).toBe(400);
+    let a = (await state(c)).state.answers!;
+    expect(a['start.pay']).toMatchObject({ mode: 'keep', by: 'office:daniel@fx4logistics.com' });
+    expect(a['guide.receipts.send-it-in']).toMatchObject({ mode: 'change', text: 'Every Friday, with your paycheck.' });
+    expect((await state()).state.answers).toEqual({});
+    expect((await post('answer', { key: 'start.pay', mode: 'reset' }, o)).status).toBe(200);
+    a = (await state(o)).state.answers!;
+    expect(a['start.pay']).toBeUndefined();
+  });
+});

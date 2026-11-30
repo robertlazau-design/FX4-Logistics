@@ -5,7 +5,8 @@ import { Link } from 'react-router-dom';
 import { OFFICE } from './data';
 import { guideBySlug } from './guides';
 import { toSign, usePortal, type State } from './store';
-import { CallDavid, Icon, Page, Std, Tbd } from './ui';
+import { CallDavid, Icon, Page } from './ui';
+import { FromFx4, startKey } from './answers';
 
 export type StartStep = {
   id: string;
@@ -16,6 +17,7 @@ export type StartStep = {
   call?: boolean;
   daniel?: string;
   std?: string; // industry-standard answer until Daniel confirms
+  hold?: boolean; // drivers see "ask David" until Daniel confirms (see guides.ts)
   done?: (s: State) => boolean;
 };
 
@@ -85,6 +87,7 @@ export const START_STEPS: StartStep[] = [
     text: 'How you get paid, and how to ask for time off.',
     daniel: 'When payday is, how pay is worked out, and how to ask for time off.',
     std: 'Weekly, by direct deposit, for the week before. Pay is by the mile. Ask David for time off at least two weeks ahead.',
+    hold: true,
   },
 ];
 
@@ -107,11 +110,7 @@ export default function StartHere() {
                   {done && <span className="sr"> (done on this phone)</span>}
                 </h2>
                 <p>{st.text}</p>
-                {st.daniel && (
-                  <p className="pt-fx4">
-                    {st.std ? <Std /> : <Tbd>From Daniel</Tbd>} {st.std ?? st.daniel}
-                  </p>
-                )}
+                {st.daniel && <FromFx4 k={startKey(st.id)} daniel={st.daniel} std={st.std} hold={st.hold} />}
                 {st.call && <CallDavid block />}
                 {st.to && !done && (
                   <Link className="pt-btn line" to={st.to.href}>

@@ -8,7 +8,11 @@ import type { IconName } from './ui';
 // daniel: a part of this step only FX4 can answer (how, where, which). It shows as "From Daniel"
 // on the step and on the office's list of questions for Daniel.
 // std: the industry-standard answer shown until Daniel confirms or changes it (Robert, Nov 16, 2026).
-export type Step = { title: string; text: string; photo: string; note?: { label: string; text: string }; daniel?: string; std?: string };
+// hold: drivers act on this one with money or after a crash, so they don't see the standard
+// answer until Daniel confirms it (Robert, Nov 30, 2026); they see "ask David" instead.
+// img: the step's photo, shot on FX4's own equipment (a file in public/, WebP). Until then the
+// live portal shows no photo spot; the demo shows the labeled frame.
+export type Step = { title: string; text: string; photo: string; img?: string; note?: { label: string; text: string }; daniel?: string; std?: string; hold?: boolean };
 
 export type Guide = {
   slug: string;
@@ -25,6 +29,7 @@ export type Guide = {
   source: string;
   fx4?: string; // what Daniel still needs to add
   fx4Std?: string; // the industry-standard answer to fx4, until Daniel confirms
+  fx4Hold?: boolean; // like `hold` on a step
   keywords?: string; // words drivers search with that aren't in the text (DVIR, lumper, BOL)
   report?: ReportKind; // shows a button that opens Report a problem with this kind picked
 };
@@ -64,6 +69,7 @@ export const GUIDES: Guide[] = [
     source: 'Triangles: 49 CFR 392.22. Testing time limits: 49 CFR 382.303. Accident record: 49 CFR 390.15.',
     fx4: 'Daniel adds his insurer’s wording for what to say at the scene, and who else to call.',
     fx4Std: 'Don’t say whose fault it was, and don’t sign anything but a police report or ticket. Give your name, FX4’s name and USDOT number, and the insurance card from the cab. After David, call Daniel.',
+    fx4Hold: true,
   },
   {
     slug: 'breakdown',
@@ -305,14 +311,14 @@ export const GUIDES: Guide[] = [
         title: 'Get a receipt for anything you pay',
         text: 'Scale tickets, unloading fees, tolls, parking, washouts.',
         photo: 'A scale ticket',
-        daniel: 'Which costs FX4 pays back, and which need David’s OK first.', std: 'FX4 pays back scale tickets, tolls, parking, washouts and unloading fees with a receipt. Repairs, tows, hotels and anything else need David’s OK first.',
+        daniel: 'Which costs FX4 pays back, and which need David’s OK first.', std: 'FX4 pays back scale tickets, tolls, parking, washouts and unloading fees with a receipt. Repairs, tows, hotels and anything else need David’s OK first.', hold: true,
       },
       {
         title: 'Asked to pay for unloading? Call David first',
         text: 'Before you pay anyone to unload.',
         photo: 'Calling dispatch at the dock',
         note: { label: 'Good to know', text: 'Federal law says a shipper or receiver that requires unloading help has to provide it or pay for it.' },
-        daniel: 'How FX4 pays unloading fees (fuel card, a check code or cash).', std: 'David sends a check code (like a Comchek or EFS check) you write at the dock. Cash only if David says so, with a receipt.',
+        daniel: 'How FX4 pays unloading fees (fuel card, a check code or cash).', std: 'David sends a check code (like a Comchek or EFS check) you write at the dock. Cash only if David says so, with a receipt.', hold: true,
       },
       {
         title: 'Check the receipt',
@@ -323,7 +329,7 @@ export const GUIDES: Guide[] = [
         title: 'Send it in',
         text: 'A clear photo the same day, and no later than 13 days.',
         photo: 'Photographing the receipt',
-        daniel: 'How and when drivers get paid back.', std: 'On the next weekly paycheck after FX4 gets the receipt.',
+        daniel: 'How and when drivers get paid back.', std: 'On the next weekly paycheck after FX4 gets the receipt.', hold: true,
       },
     ],
     source: 'Receipts and the 13-day deadline: 49 CFR 395.11. Unloading help: 49 U.S.C. 14103.',
