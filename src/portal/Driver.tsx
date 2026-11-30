@@ -32,6 +32,7 @@ import {
 } from './store';
 import { START_STEPS } from './Start';
 import { CallDavid, Icon, Page, Sample, Tbd } from './ui';
+import { TourButton } from './Tour';
 
 /* ---------- Signing in on this phone ---------- */
 
@@ -576,6 +577,8 @@ export function Home() {
         </div>
       )}
 
+      {!me && !pending && <TourButton who="driver" label="Show me how it works" sub="A 2-minute practice run. Nothing you tap is real." />}
+
       <div className="pt-big">
         {BIG.map((b) => (
           <Link key={b.to} to={b.to} className={'red' in b ? 'pt-bigbtn red' : 'pt-bigbtn'}>
@@ -631,6 +634,7 @@ export function Home() {
       <Link className="pt-btn line block" to="/portal/start">
         <Icon name="flag" /> New here? Start here
       </Link>
+      {me && <TourButton who="driver" label="Show me how it works" sub="A 2-minute practice run. Nothing you tap is real." className="pt-alert tour-cta quiet" />}
     </Page>
   );
 }
@@ -999,7 +1003,9 @@ export function Report() {
             ? urgent || kind === 'Crash'
               ? 'The office sees it now, and Daniel gets an email.'
               : 'The office sees it now.'
-            : 'Demo: nothing was sent. The report is saved in this browser only, and the office side on this same browser shows it. In the real portal, Daniel and David get it right away.'}
+            : m.practice
+              ? 'Practice: nothing was sent. In the real portal, Daniel and David see it right away.'
+              : 'Demo: nothing was sent. The report is saved in this browser only, and the office side on this same browser shows it. In the real portal, Daniel and David get it right away.'}
         </p>
       </Page>
     );
@@ -1138,7 +1144,7 @@ export function Report() {
         <button className="pt-btn red" type="submit" disabled={busy}>
           {busy ? (files.length ? 'Sending report and photos…' : 'Sending…') : 'Send report'}
         </button>
-        <p className="pt-fine">The time is added for you.{live ? ' Photos are made smaller on your phone before they go.' : ' Demo: it’s saved in this browser only.'}</p>
+        <p className="pt-fine">The time is added for you.{live ? ' Photos are made smaller on your phone before they go.' : m.practice ? ' Practice: nothing is sent.' : ' Demo: it’s saved in this browser only.'}</p>
       </form>
     </Page>
   );

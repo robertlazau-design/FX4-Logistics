@@ -1,6 +1,6 @@
 // FX4's answers. Every spot only FX4 can answer has a key. Until Daniel answers, the portal shows
 // the industry-standard answer tagged "Standard, to confirm", or "From Daniel" where there's no
-// standard answer. A few answers drivers act on with money or after a crash (`hold`) stay hidden
+// standard answer. The answers drivers act on after a crash (`hold`) stay hidden
 // from drivers until Daniel confirms them: they see "ask David" instead. The office keeps or
 // changes each answer on Questions for Daniel; the newest one wins and every one is kept.
 import { GUIDES, type Guide, type Step } from './guides';
@@ -55,7 +55,7 @@ export const OTHER_ASKS: { group: string; items: Ask[] }[] = [
       {
         key: 'q.top10',
         q: 'The 10 things drivers call about most. They become the next guides.',
-        std: 'Load details and appointment changes, waits at the dock, unloading fees, breakdowns, pay, fuel card problems, ELD problems, where to park, paperwork and home time.',
+        std: 'Load details and appointment changes, waits at the dock, unloading fees, breakdowns, fuel card problems, ELD problems, where to park, paperwork and home time.',
       },
     ],
   },

@@ -2,7 +2,8 @@
 // with a texted code, and the office side (/portal/office) signs in with Google. It lives under
 // /portal, loads only when someone opens a portal link, and is never linked from the public
 // site, indexed or counted in analytics. Until the server is switched on it runs as the
-// in-browser demo with sample data; see store.ts.
+// in-browser demo with sample data; see store.ts. The guided tours (tours.ts, Tour.tsx) run on a
+// practice copy of it, even on the live portal.
 import { lazy, Suspense, useEffect } from 'react';
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Sprites } from '../components/Graphics';
@@ -14,6 +15,7 @@ import { GuideList, GuidePage } from './GuideScreens';
 import { Rules } from './Rules';
 import { AdminHome, Maintenance, OfficeGate, People, Questions, Records, Signoffs, UnitsAdmin } from './Admin';
 import StartHere from './Start';
+import { PracticeBar, TourLayer } from './Tour';
 import './portal.css';
 
 const Stickers = lazy(() => import('./Stickers'));
@@ -52,7 +54,8 @@ export default function PortalApp() {
       <a className="pt-skip" href="#pt-main">
         Skip to content
       </a>
-      {m.mode === 'demo' && <DemoBar missing={m.missing} />}
+      {m.mode === 'demo' && !m.practice && <DemoBar missing={m.missing} />}
+      <PracticeBar />
       <header className="pt-head">
         <div className="pt-bar">
           <Link className="pt-brand" to="/portal" aria-label="FX4 team portal home">
@@ -147,6 +150,7 @@ export default function PortalApp() {
           </Routes>
         )}
       </main>
+      <TourLayer />
     </div>
   );
 }

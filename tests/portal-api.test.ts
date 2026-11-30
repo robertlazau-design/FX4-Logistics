@@ -388,17 +388,17 @@ describe('FX4’s answers', () => {
   it('the office keeps or changes an answer; drivers see it, signed-out phones don’t', async () => {
     const o = await office();
     const c = await driver(await addDriver(o));
-    expect((await post('answer', { key: 'start.pay', mode: 'keep' }, c)).status).toBe(403);
-    expect((await post('answer', { key: 'start.pay', mode: 'keep' }, o)).status).toBe(200);
+    expect((await post('answer', { key: 'guide.accident', mode: 'keep' }, c)).status).toBe(403);
+    expect((await post('answer', { key: 'guide.accident', mode: 'keep' }, o)).status).toBe(200);
     expect((await post('answer', { key: 'guide.receipts.send-it-in', mode: 'change', text: 'Every Friday, with your paycheck.' }, o)).status).toBe(200);
     expect((await post('answer', { key: 'start.yard', mode: 'change', text: 'Gate code is 4521' }, o)).status).toBe(400);
     expect((await post('answer', { key: 'Bad Key!', mode: 'keep' }, o)).status).toBe(400);
     let a = (await state(c)).state.answers!;
-    expect(a['start.pay']).toMatchObject({ mode: 'keep', by: 'office:daniel@fx4logistics.com' });
+    expect(a['guide.accident']).toMatchObject({ mode: 'keep', by: 'office:daniel@fx4logistics.com' });
     expect(a['guide.receipts.send-it-in']).toMatchObject({ mode: 'change', text: 'Every Friday, with your paycheck.' });
     expect((await state()).state.answers).toEqual({});
-    expect((await post('answer', { key: 'start.pay', mode: 'reset' }, o)).status).toBe(200);
+    expect((await post('answer', { key: 'guide.accident', mode: 'reset' }, o)).status).toBe(200);
     a = (await state(o)).state.answers!;
-    expect(a['start.pay']).toBeUndefined();
+    expect(a['guide.accident']).toBeUndefined();
   });
 });
