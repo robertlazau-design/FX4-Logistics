@@ -7,6 +7,10 @@
 //   the phone, so the screens still open with no signal.
 // - Demo: when the server isn't switched on (no database yet, or `npm run dev`), everything is
 //   saved in this browser only, with sample people and units, so Daniel can click through.
+// - Practice: the guided tours (tours.ts) run on a practice copy, even on the live portal. It's the
+//   demo's sample data plus a join request and a driver-added trailer, kept in this tab only
+//   (sessionStorage), so nothing a trainee taps reaches the real database. Leaving practice
+//   loads the real portal again.
 import { useSyncExternalStore } from 'react';
 import { PEOPLE, RULES, UNITS, UNIT_DEFAULTS } from './data';
 import type { AnswerMode, CrashInfo, LeavingStep, Person, Report, ReportStatus, Rule, Session, Signoff, State, StateReply, Unit, UnitKind } from './types';
@@ -17,6 +21,7 @@ export * from './types';
 
 const KEY = 'fx4-portal-demo-v3';
 const LIVE_KEY = 'fx4-portal-live-v1';
+const PRACTICE_KEY = 'fx4-portal-practice-v1';
 const DAY = 86_400_000;
 const T0 = Date.UTC(2026, 10, 10, 17, 0); // Nov 10, 2026, 9 am Pacific: the sample handbook's first version
 const PHONE = 'this-phone'; // who "seen" and feedback belong to before a name is picked
@@ -65,6 +70,30 @@ function seed(): State {
   };
 }
 
+// The practice copy: the demo's sample data, plus what the office tour needs to show (someone
+// asking to join, a trailer a driver added). The driver tour runs as Driver 2, who still has
+// rules to sign.
+export type PracticeFor = 'office' | 'driver';
+function practiceSeed(who: PracticeFor): State {
+  const s = seed();
+  const asked = Date.now() - 1_200_000;
+  return {
+    ...s,
+    me: who === 'driver' ? 'd2' : null,
+    meAt: who === 'driver' ? Date.now() : null,
+    people: [...s.people, { id: 'd5', name: 'Driver 5', role: 'driver', title: '', phone: '(503) 555-0105', tel: 'tel:+15035550105', listed: false, sample: true, pending: true, askedAt: asked }],
+    units: [...s.units, { id: '204', label: 'Dry van 204', kind: 'dryvan', kindLabel: 'Dry van', sample: true, lock: UNIT_DEFAULTS.dryvan.lock, guides: UNIT_DEFAULTS.dryvan.guides, specs: UNIT_DEFAULTS.dryvan.specs.map((k) => ({ k })), active: true, checked: false, addedBy: 'd1' }],
+  };
+}
+function savedPractice(): { who: PracticeFor; state: State } | null {
+  try {
+    const raw = window.sessionStorage.getItem(PRACTICE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 function loadDemo(): State {
   try {
     const raw = window.localStorage.getItem(KEY);
@@ -88,6 +117,7 @@ export type Meta = {
   session: Session;
   ready: Ready;
   missing: string[]; // demo: what the server still needs to switch on
+  practice: PracticeFor | null; // a guided tour's practice copy (runs like the demo)
   offline: boolean; // live, but showing the copy saved on this phone
   savedAt: number | null; // when that copy was saved
   error: string | null;
@@ -97,7 +127,7 @@ const EMPTY: State = { v: 3, me: null, people: [], units: [], rules: [], listed:
 const NONE: Session = { kind: 'none' };
 
 let state: State = EMPTY;
-let meta: Meta = { mode: 'loading', session: NONE, ready: { sms: false, google: null, photos: false, mail: false }, missing: [], offline: false, savedAt: null, error: null };
+let meta: Meta = { mode: 'loading', session: NONE, ready: { sms: false, google: null, photos: false, mail: false }, missing: [], practice: null, offline: false, savedAt: null, error: null };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => {
@@ -115,7 +145,8 @@ function set(next: State) {
   state = next;
   if (meta.mode === 'demo') {
     try {
-      window.localStorage.setItem(KEY, JSON.stringify(next));
+      if (meta.practice) window.sessionStorage.setItem(PRACTICE_KEY, JSON.stringify({ who: meta.practice, state: next }));
+      else window.localStorage.setItem(KEY, JSON.stringify(next));
     } catch {
       /* memory only */
     }
@@ -153,6 +184,8 @@ let booting: Promise<void> | null = null;
 // Called once when the portal opens: live if the server answers that it's switched on.
 export function boot() {
   return (booting ??= (async () => {
+    const p = savedPractice();
+    if (p) return enterPractice(p.who, p.state);
     try {
       const r = await fetch('/api/portal?op=state', { credentials: 'same-origin', cache: 'no-store' });
       const j = (await r.json()) as StateReply;
@@ -171,6 +204,28 @@ export function boot() {
       }
     }
   })());
+}
+
+function enterPractice(who: PracticeFor, s: State) {
+  meta = { ...meta, mode: 'demo', practice: who, session: NONE, offline: false, savedAt: null, error: null };
+  set(s);
+}
+// A fresh practice copy for a tour. Nothing in it reaches the server.
+export function startPractice(who: PracticeFor) {
+  enterPractice(who, practiceSeed(who));
+}
+// Back to the real portal (live, or the demo where the server isn't on yet).
+export function endPractice() {
+  try {
+    window.sessionStorage.removeItem(PRACTICE_KEY);
+  } catch {
+    /* fine */
+  }
+  meta = { ...meta, mode: 'loading', practice: null, session: NONE, missing: [] };
+  state = EMPTY;
+  booting = null;
+  emit();
+  return boot();
 }
 
 async function refresh() {
@@ -441,8 +496,8 @@ export const actions = {
       u,
     ),
 
-  // Demo only.
-  reset: () => set({ ...seed(), me: state.me, meAt: state.meAt }),
+  // Demo and practice only.
+  reset: () => set(meta.practice ? practiceSeed(meta.practice) : { ...seed(), me: state.me, meAt: state.meAt }),
 };
 
 /* ---------- Reading the state ---------- */

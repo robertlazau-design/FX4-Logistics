@@ -39,6 +39,7 @@ import {
   type AnswerMode,
 } from './store';
 import { Icon, Page, Sample, Std, Tbd } from './ui';
+import { TourButton } from './Tour';
 
 const driversOf = (s: State) => s.people.filter((p) => p.role === 'driver' && p.active !== false && !p.pending);
 const waitingOf = (s: State) => s.people.filter((p) => p.pending && p.active !== false);
@@ -105,6 +106,7 @@ function OfficeSignIn() {
         </p>
       )}
       <p className="pt-fine">Only the accounts on the office list get in. Drivers use the driver side on their own phones.</p>
+      <TourButton who="office" label="Try a practice run first" sub="See the office side with made-up drivers and trucks. No sign-in needed." />
     </Page>
   );
 }
@@ -148,6 +150,7 @@ export function AdminHome() {
           Email alerts for urgent reports, crashes and join requests aren’t switched on yet. Check this page for new ones.
         </p>
       )}
+      <TourButton who="office" label="New to the office side? Show me how" sub="A 3-minute practice run with made-up drivers. Nothing you tap is real." />
       {(joins.length > 0 || newUnits.length > 0) && (
         <div className="pt-alerts">
           {joins.length > 0 && (
@@ -545,7 +548,7 @@ export function Questions() {
       {first.length > 0 && (
         <section className="pt-card pt-first">
           <h2>Answer these first</h2>
-          <p className="pt-fine">Drivers act on these with money or after a crash, so until you answer, they see “ask David”.</p>
+          <p className="pt-fine">Drivers need this after a crash, so until you answer, they see “ask David”.</p>
           <AskList items={first} />
         </section>
       )}

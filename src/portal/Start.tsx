@@ -7,6 +7,7 @@ import { guideBySlug } from './guides';
 import { toSign, usePortal, type State } from './store';
 import { CallDavid, Icon, Page } from './ui';
 import { FromFx4, startKey } from './answers';
+import { TourButton } from './Tour';
 
 export type StartStep = {
   id: string;
@@ -54,7 +55,7 @@ export const START_STEPS: StartStep[] = [
     title: 'Before your first load',
     text: 'You can’t drive for FX4 until the office has your negative pre-employment drug test result.',
     daniel: 'What to bring on day one, and who sets up your ELD login and fuel card.',
-    std: 'Your CDL, DOT medical card and papers for your I-9 (like a passport, or your license plus Social Security card), and a voided check for direct deposit. David sets up your ELD login and gives you the fuel card.',
+    std: 'Your CDL, DOT medical card and papers for your I-9 (like a passport, or your license plus Social Security card). David sets up your ELD login and gives you the fuel card.',
   },
   {
     id: 'yard',
@@ -81,14 +82,6 @@ export const START_STEPS: StartStep[] = [
     text: 'Read these once now, so the first time isn’t on the shoulder.',
     guides: ['accident', 'breakdown', 'inspection', 'eld'],
   },
-  {
-    id: 'pay',
-    title: 'Pay and home time',
-    text: 'How you get paid, and how to ask for time off.',
-    daniel: 'When payday is, how pay is worked out, and how to ask for time off.',
-    std: 'Weekly, by direct deposit, for the week before. Pay is by the mile. Ask David for time off at least two weeks ahead.',
-    hold: true,
-  },
 ];
 
 export default function StartHere() {
@@ -96,6 +89,7 @@ export default function StartHere() {
   return (
     <Page title="New here? Start here" kicker="Your first week at FX4" back={{ to: '/portal', label: 'Home' }}>
       <p className="pt-lede">What new FX4 drivers ask in their first week, in order. Can’t find something? Call David.</p>
+      <TourButton who="driver" label="Show me how the app works" sub="A 2-minute practice run. Nothing you tap is real." />
       <ol className="pt-start">
         {START_STEPS.map((st, i) => {
           const done = st.done?.(s) ?? false;

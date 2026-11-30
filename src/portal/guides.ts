@@ -301,9 +301,9 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'receipts',
-    keywords: 'lumper scale ticket toll parking reimbursement expense',
-    title: 'Receipts and getting paid back',
-    summary: 'Scales, unloading fees, tolls and parking: what to keep and when to send it.',
+    keywords: 'lumper scale ticket toll parking expense',
+    title: 'Receipts',
+    summary: 'Scales, unloading fees, tolls and parking: what to keep and how to send it in.',
     icon: 'receipt',
     group: 'Every day',
     steps: [
@@ -311,14 +311,12 @@ export const GUIDES: Guide[] = [
         title: 'Get a receipt for anything you pay',
         text: 'Scale tickets, unloading fees, tolls, parking, washouts.',
         photo: 'A scale ticket',
-        daniel: 'Which costs FX4 pays back, and which need David’s OK first.', std: 'FX4 pays back scale tickets, tolls, parking, washouts and unloading fees with a receipt. Repairs, tows, hotels and anything else need David’s OK first.', hold: true,
       },
       {
         title: 'Asked to pay for unloading? Call David first',
         text: 'Before you pay anyone to unload.',
         photo: 'Calling dispatch at the dock',
         note: { label: 'Good to know', text: 'Federal law says a shipper or receiver that requires unloading help has to provide it or pay for it.' },
-        daniel: 'How FX4 pays unloading fees (fuel card, a check code or cash).', std: 'David sends a check code (like a Comchek or EFS check) you write at the dock. Cash only if David says so, with a receipt.', hold: true,
       },
       {
         title: 'Check the receipt',
@@ -329,7 +327,7 @@ export const GUIDES: Guide[] = [
         title: 'Send it in',
         text: 'A clear photo the same day, and no later than 13 days.',
         photo: 'Photographing the receipt',
-        daniel: 'How and when drivers get paid back.', std: 'On the next weekly paycheck after FX4 gets the receipt.', hold: true,
+        daniel: 'Where drivers send receipt photos.', std: 'Text the photo to David.',
       },
     ],
     source: 'Receipts and the 13-day deadline: 49 CFR 395.11. Unloading help: 49 U.S.C. 14103.',

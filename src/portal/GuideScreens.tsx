@@ -17,6 +17,7 @@ const REPORT_LABEL: Partial<Record<NonNullable<Guide['report']>, string>> = {
 const GROUPS: Guide['group'][] = ['Right now', 'Every day', 'Equipment', 'On the road', 'Paperwork'];
 
 export function GuideList() {
+  const m = useMeta();
   return (
     <Page title="Guides" kicker="Step by step">
       {GROUPS.map((group) => (
@@ -40,7 +41,7 @@ export function GuideList() {
           </ul>
         </section>
       ))}
-      {useMeta().mode !== 'live' && <p className="pt-fine">Photos for each step get taken on FX4’s own trucks. Videos can go in the same spots later.</p>}
+      {m.mode !== 'live' && !m.practice && <p className="pt-fine">Photos for each step get taken on FX4’s own trucks. Videos can go in the same spots later.</p>}
     </Page>
   );
 }
@@ -49,7 +50,8 @@ export function GuidePage() {
   const { slug } = useParams();
   const g = guideBySlug(slug);
   const s = usePortal();
-  const demo = useMeta().mode !== 'live';
+  const m = useMeta();
+  const demo = m.mode !== 'live' && !m.practice;
   const mine = g ? s.feedback.find((f) => f.guide === g.slug && f.by === viewer(s)) : undefined;
   if (!g)
     return (
