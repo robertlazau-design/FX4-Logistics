@@ -1,0 +1,99 @@
+// The standard handbook (src/portal/handbook.ts) and what drivers see when a text code fails.
+// Run: npm test
+import { PGlite } from '@electric-sql/pglite';
+import { describe, expect, it } from 'vitest';
+import { createPortal, looksLikeACode, SmsError, type Deps } from '../api/portal';
+import { STARTER_HANDBOOK, starterText } from '../src/portal/handbook';
+
+describe('standard handbook', () => {
+  it('fits what the server accepts for a rule', () => {
+    const ids = new Set(STARTER_HANDBOOK.map((r) => r.id));
+    const titles = new Set(STARTER_HANDBOOK.map((r) => r.title.toLowerCase()));
+    expect(ids.size).toBe(STARTER_HANDBOOK.length);
+    expect(titles.size).toBe(STARTER_HANDBOOK.length);
+    for (const r of STARTER_HANDBOOK) {
+      expect(r.title.length, r.id).toBeLessThanOrEqual(120);
+      expect(r.points.length, r.id).toBeGreaterThan(0);
+      expect(r.points.length, r.id).toBeLessThanOrEqual(20);
+      for (const p of r.points) expect(p.length, p).toBeLessThanOrEqual(500);
+    }
+  });
+
+  it('names a source for every rule', () => {
+    for (const r of STARTER_HANDBOOK) expect(r.source.trim().length, r.id).toBeGreaterThan(10);
+  });
+
+  it('keeps pay and codes out', () => {
+    for (const r of STARTER_HANDBOOK) {
+      const all = [r.title, ...r.points, ...(r.ask ?? [])].join(' ');
+      expect(all, r.id).not.toMatch(/\bpay\b|payday|paycheck|wages?\b|per mile|by the mile|direct deposit|time off|paid back/i);
+      for (const p of r.points) expect(looksLikeACode(p), p).toBe(false);
+    }
+  });
+
+  it('keeps open questions out of the rule text drivers would sign', () => {
+    for (const r of STARTER_HANDBOOK) for (const p of r.points) expect(p, r.id).not.toMatch(/lawyer|Daniel to confirm|\?\s*$/i);
+  });
+
+  it('downloads as one text with every rule, source and open question', () => {
+    const t = starterText();
+    for (const r of STARTER_HANDBOOK) {
+      expect(t).toContain(r.title);
+      expect(t).toContain(r.source);
+      for (const a of r.ask ?? []) expect(t).toContain(a);
+    }
+  });
+});
+
+describe('when a text code fails', () => {
+  async function portalWith(err: unknown) {
+    const pg = new PGlite();
+    const deps: Deps = {
+      db: { q: async (text, params = []) => (await pg.query(text, params as unknown[])).rows as Record<string, unknown>[] },
+      env: { SESSION_SECRET: 'x'.repeat(40), OFFICE_EMAILS: 'daniel@fx4logistics.com', GOOGLE_CLIENT_ID: 'test' },
+      sms: {
+        send: async () => {
+          throw err;
+        },
+        check: async () => false,
+      },
+      google: null,
+      files: null,
+      mail: null,
+      now: () => Date.UTC(2026, 10, 30, 23, 0),
+    };
+    return createPortal(deps);
+  }
+  const join = (handle: (r: Request) => Promise<Response>) =>
+    handle(
+      new Request('https://www.fx4logistics.com/api/portal?op=join-send', {
+        method: 'POST',
+        headers: { 'x-fx4-portal': '1', 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Ray Driver', phone: '(503) 555-0199' }),
+      }),
+    );
+  const errors: string[] = [];
+  const quiet = () => {
+    const was = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a.join(' '));
+    return () => (console.error = was);
+  };
+
+  it('says the number looks wrong when Twilio says so', async () => {
+    const done = quiet();
+    const r = await join(await portalWith(new SmsError(400, 60200)));
+    done();
+    expect(r.status).toBe(400);
+    expect(((await r.json()) as { error: string }).error).toMatch(/doesn’t look right/);
+  });
+
+  it('logs Twilio’s status and code, never the number, and asks to try again', async () => {
+    errors.length = 0;
+    const done = quiet();
+    const r = await join(await portalWith(new SmsError(401, 20003)));
+    done();
+    expect(r.status).toBe(502);
+    expect(errors.join('\n')).toContain('Twilio 401 error 20003');
+    expect(errors.join('\n')).not.toMatch(/555|0199/);
+  });
+});

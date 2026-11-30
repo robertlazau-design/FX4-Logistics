@@ -107,6 +107,26 @@ const fail = (status: number, message: string): never => {
   throw new Fail(status, message);
 };
 
+// A text Twilio turned down: its HTTP status and Twilio's own error code, never the phone number.
+export class SmsError extends Error {
+  constructor(
+    public status: number,
+    public code: number | null,
+  ) {
+    super(`Twilio ${status}${code ? ` error ${code}` : ''}`);
+  }
+}
+
+// Twilio's reason goes in the function log (status and error code only), and the reasons a
+// driver can fix get their own message. Everything else gets the same "try again" as before.
+function textFailed(e: unknown, what: 'send' | 'check'): never {
+  const code = e instanceof SmsError ? e.code : null;
+  console.error(`portal: text ${what} failed: ${e instanceof SmsError ? e.message : `no answer from Twilio (${e instanceof Error ? e.name : 'error'})`}`);
+  if (what === 'send' && (code === 21211 || code === 60200)) fail(400, 'That cell number doesn’t look right. Check it and try again.');
+  if (what === 'send' && code === 60203) fail(429, 'That number got too many codes. Wait 10 minutes, or call the office.');
+  return fail(502, what === 'send' ? 'The text didn’t go out. Try again in a minute, or call the office.' : 'Couldn’t check the code just now. Try again in a minute.');
+}
+
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 
@@ -442,8 +462,8 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     await attempt(d, 'send-ip', ipOf(req));
     try {
       await d.sms!.send(p.phone);
-    } catch {
-      fail(502, 'The text didn’t go out. Try again in a minute, or call the office.');
+    } catch (e) {
+      textFailed(e, 'send');
     }
     return json({ ok: true, last2: String(p.phone).slice(-2) });
   },
@@ -459,8 +479,8 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     let ok = false;
     try {
       ok = await d.sms!.check(p.phone, code);
-    } catch {
-      fail(502, 'Couldn’t check the code just now. Try again in a minute.');
+    } catch (e) {
+      textFailed(e, 'check');
     }
     if (!ok) fail(400, 'That code doesn’t match, or it ran out. Check the text, or send a new code.');
     const dev = token();
@@ -506,8 +526,8 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     await attempt(d, 'send-ip', ipOf(req));
     try {
       await d.sms!.send(phone);
-    } catch {
-      fail(502, 'The text didn’t go out. Try again in a minute, or call the office.');
+    } catch (e) {
+      textFailed(e, 'send');
     }
     return json({ ok: true, last2: phone.slice(-2) });
   },
@@ -523,8 +543,8 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     let ok = false;
     try {
       ok = await d.sms!.check(phone, code);
-    } catch {
-      fail(502, 'Couldn’t check the code just now. Try again in a minute.');
+    } catch (e) {
+      textFailed(e, 'check');
     }
     if (!ok) fail(400, 'That code doesn’t match, or it ran out. Check the text, or send a new code.');
     // Someone already on the list (or already waiting) with this number: that's them.
@@ -996,26 +1016,36 @@ function realDeps(env: Env): Deps {
   const sql = neon(env.DATABASE_URL!);
   const db: Db = { q: (text, params = []) => sql.query(text, params) as Promise<Row[]> };
 
-  const sid = env.TWILIO_ACCOUNT_SID;
-  const tok = env.TWILIO_AUTH_TOKEN;
-  const svc = env.TWILIO_VERIFY_SID;
+  // Trimmed: a pasted setting with a stray space or line break would fail Twilio's sign-in.
+  const sid = env.TWILIO_ACCOUNT_SID?.trim();
+  const tok = env.TWILIO_AUTH_TOKEN?.trim();
+  const svc = env.TWILIO_VERIFY_SID?.trim();
   const twilio = (path: string, form: Record<string, string>) =>
     fetch(`https://verify.twilio.com/v2/Services/${svc}/${path}`, {
       method: 'POST',
       headers: { authorization: `Basic ${btoa(`${sid}:${tok}`)}`, 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(form),
     });
+  const twilioError = async (r: Response) => {
+    let code: number | null = null;
+    try {
+      code = Number(((await r.json()) as { code?: unknown }).code) || null;
+    } catch {
+      code = null;
+    }
+    return new SmsError(r.status, code);
+  };
   const sms: Deps['sms'] =
     sid && tok && svc
       ? {
           async send(to) {
             const r = await twilio('Verifications', { To: to, Channel: 'sms' });
-            if (!r.ok) throw new Error(`Twilio ${r.status}`);
+            if (!r.ok) throw await twilioError(r);
           },
           async check(to, code) {
             const r = await twilio('VerificationCheck', { To: to, Code: code });
             if (r.status === 404) return false; // expired, used, or never sent
-            if (!r.ok) throw new Error(`Twilio ${r.status}`);
+            if (!r.ok) throw await twilioError(r);
             return ((await r.json()) as { status?: string }).status === 'approved';
           },
         }
