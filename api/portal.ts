@@ -1,7 +1,9 @@
 // The team portal's server: one Vercel Function at /api/portal.
 //
-// - Records live in Neon Postgres (DATABASE_URL), report photos in a private Vercel Blob store
-//   (BLOB_READ_WRITE_TOKEN), opened only through this function.
+// - Records live in Neon Postgres (DATABASE_URL), report photos in a private Vercel Blob store,
+//   opened only through this function. A store connected the current way signs in with Vercel's
+//   own short-lived credentials (BLOB_STORE_ID; nothing to keep secret); an older read-write
+//   token (BLOB_READ_WRITE_TOKEN) works too. The Blob library picks whichever is there.
 // - Drivers sign in once per phone with a code texted by Twilio Verify. A driver who isn't on the
 //   team list yet asks to join with their name and cell (the texted code proves the number) and
 //   waits for the office's OK. The office (Daniel and David) signs in with Google; only the
@@ -920,6 +922,9 @@ async function exportCsv({ d, a, url }: Ctx) {
 
 /* ---------- The handler ---------- */
 
+// Photos are on once a Blob store is connected to the project, either way.
+export const photosOn = (env: Env) => !!(env.BLOB_STORE_ID?.trim() || env.BLOB_READ_WRITE_TOKEN?.trim());
+
 export function missingConfig(env: Env) {
   const missing: string[] = [];
   if (!env.DATABASE_URL) missing.push('DATABASE_URL');
@@ -1028,13 +1033,15 @@ function realDeps(env: Env): Deps {
         }
       : null;
 
-  const files: Deps['files'] = env.BLOB_READ_WRITE_TOKEN
+  // No token passed: the library signs in with the store's OIDC credentials (BLOB_STORE_ID and the
+  // request's own Vercel token) or falls back to BLOB_READ_WRITE_TOKEN.
+  const files: Deps['files'] = photosOn(env)
     ? {
         async put(path, body, type) {
-          await blobPut(path, Buffer.from(body), { access: 'private', contentType: type, addRandomSuffix: false, token: env.BLOB_READ_WRITE_TOKEN });
+          await blobPut(path, Buffer.from(body), { access: 'private', contentType: type, addRandomSuffix: false });
         },
         async get(path) {
-          const r = await blobGet(path, { access: 'private', token: env.BLOB_READ_WRITE_TOKEN });
+          const r = await blobGet(path, { access: 'private' });
           return r && r.statusCode === 200 ? { stream: r.stream, type: r.blob.contentType } : null;
         },
       }
