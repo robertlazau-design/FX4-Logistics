@@ -69,7 +69,8 @@ export default function PortalApp() {
               <small>Logistics · Wood Village</small>
             </span>
           </Link>
-          <Link className="pt-me" to="/portal/me">
+          {/* On the office sign-in screen the drivers' sign-in link would only mislead. */}
+          {(!office || isOffice) && <Link className="pt-me" to="/portal/me">
             {m.session.kind === 'office' ? (
               <>
                 Office
@@ -91,7 +92,7 @@ export default function PortalApp() {
                 <small>Once per phone</small>
               </>
             )}
-          </Link>
+          </Link>}
         </div>
         <nav className="pt-tabs" aria-label="Portal">
           {isOffice ? (
@@ -121,6 +122,11 @@ export default function PortalApp() {
         </p>
       )}
       <main id="pt-main" className="pt-main">
+        {!office && isOffice && (
+          <p className="pt-officebar">
+            Signed in as the office: this is what drivers see. <Link to="/portal/office">Back to the office</Link>
+          </p>
+        )}
         {!office && <PullOver />}
         {office ? (
           <OfficeGate>

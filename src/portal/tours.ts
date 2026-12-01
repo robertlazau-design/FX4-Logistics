@@ -157,11 +157,11 @@ const DRIVER: TourStep[] = [
   },
   {
     path: '/portal',
-    target: { sel: '.pt-bigbtn', text: 'Scan my trailer' },
+    target: { sel: '.pt-bigbtn', text: 'My truck or trailer' },
     do: 'tap',
     chapter: 'Your truck and trailer',
     title: 'Find your trailer',
-    text: 'Tap Scan my trailer.',
+    text: 'Tap My truck or trailer.',
   },
   {
     path: '/portal/units',
@@ -202,10 +202,10 @@ const DRIVER: TourStep[] = [
   },
   {
     path: '/portal/report',
-    target: { sel: '#pt-photos' },
+    target: { sel: '.pt-addphotos' },
     chapter: 'Report a problem',
     title: 'Add a photo',
-    text: 'On the road, tap Photos to take a picture. The office sees it right away. For practice, skip it and tap Next.',
+    text: 'On the road, tap Add photos to take a picture. The office sees it right away. For practice, skip it and tap Next.',
   },
   {
     path: '/portal/report',

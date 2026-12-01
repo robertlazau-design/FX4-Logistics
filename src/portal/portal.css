@@ -366,6 +366,45 @@
 .pt-first{border-top:4px solid var(--red);margin:0 0 16px}
 .pt-first h2{margin-top:0}
 
+/* First time in: the driver welcome cards (Driver.tsx Home), the office's setup checklist and
+   driver link (Admin.tsx), and small fixes the ease-of-use audit found (Nov 30, 2026). */
+.pt section:not(.pt-card){padding:0}
+.pt-icon{flex-shrink:0}
+.pt-welcome{border-top:5px solid var(--red)}
+.pt-welcome h2{margin:0 0 6px}
+.pt-welcome p{margin:0 0 12px}
+.pt-welcome .pt-row2{margin:0}
+@media (max-width:520px){.pt-welcome .pt-row2{grid-template-columns:1fr}}
+.pt-welcome button.tour-cta.quiet{margin-top:12px}
+.pt-welcome-more{display:inline-block;margin-top:12px;font-weight:600;color:var(--navy)}
+.pt-linkbtn{display:inline-flex;align-items:center;min-height:44px;margin-top:4px;padding:0;background:none;border:0;font:600 15px/1.2 var(--sans);color:var(--navy);text-decoration:underline;cursor:pointer}
+.pt-usual{display:inline-block;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;border-radius:3px;padding:3px 6px;vertical-align:2px;white-space:nowrap;background:#eef2f8;color:var(--navy);border:1px solid #c4cfe0}
+.pt-unsure{color:var(--muted);font-size:14.5px}
+.pt-officebar{margin:0 0 12px;padding:8px 12px;border:1px solid #c4cfe0;border-radius:6px;background:#eef2f8;color:var(--navy);font-size:15px}
+.pt-officebar a{font-weight:700;color:var(--navy)}
+.pt-kindhint{margin:-2px 0 12px}
+.pt-addphotos{margin-top:14px}
+.pt-filein:focus-visible+.pt-addphotos{outline:3px solid var(--red);outline-offset:2px}
+.pt-setup{border-top:5px solid var(--navy)}
+.pt-setup-hd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
+.pt-setup-hd h2{margin:0}
+.pt-setup-hd .mono{font-size:13px;color:var(--muted)}
+.pt-setup-list{list-style:none;margin:10px 0 0;padding:0}
+.pt-setup-list>li{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--rule-2)}
+.pt-setup-list>li:first-child{border-top:0}
+.pt-setup-list>li>div{flex:1;min-width:0}
+.pt-setup-list b{display:block;padding-top:5px}
+.pt-setup-list .pt-fine{margin:2px 0 10px}
+.pt-setup-list .pt-row2{margin:0}
+.pt-setup-done b{color:var(--muted);font-weight:600}
+.pt-setup-done .pt-start-n{background:#2e7d4a}
+.pt-setup-next .pt-start-n{background:var(--red)}
+.pt-share-link{margin:0 0 8px;font-size:15px;word-break:break-all}
+.pt-share .pt-row2{margin:0}
+.pt-recent-h{margin:18px 0 4px;font:700 15px/1.2 var(--sans);color:var(--navy)}
+.pt-recent li{display:flex;justify-content:space-between;gap:8px;padding:4px 0}
+.pt-keep-line{margin:6px 0 0}
+
 /* Standard handbook on the office side (Admin.tsx StarterHandbook) */
 .pt-starter{padding:0;margin:0}
 .pt-starter-list{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}

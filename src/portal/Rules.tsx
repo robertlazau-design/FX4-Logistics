@@ -14,17 +14,19 @@ export function Rules() {
   const left = me ? toSign(s, me).length : s.rules.length;
   if (locked)
     return (
-      <Page title="Company rules">
+      <Page title="Rules">
         <NeedSignIn what="FX4’s handbook and sign it" />
       </Page>
     );
   return (
-    <Page title="Company rules" kicker={demo ? <Sample>Sample handbook</Sample> : 'FX4 handbook'}>
-      {!demo && s.rules.length === 0 && <p className="pt-fine">The handbook isn’t in the portal yet. The office adds it.</p>}
-      <div className="pt-card pt-form pt-signas">
-        <SignedInAs action="Signing" />
-        {me && <p className="pt-fine">{left === 0 ? 'You’ve signed every rule. Thanks.' : left === 1 ? '1 rule needs your signature.' : `${left} rules need your signature.`}</p>}
-      </div>
+    <Page title="Rules" kicker={demo ? <Sample>Sample handbook</Sample> : 'FX4 handbook'}>
+      {!demo && s.rules.length === 0 && <p className="pt-lede">No rules to sign yet. When the office adds FX4’s rules, they show up here and on your home screen.</p>}
+      {s.rules.length > 0 && (
+        <div className="pt-card pt-form pt-signas">
+          <SignedInAs action="Signing" />
+          {me && <p className="pt-fine">{left === 0 ? 'You’ve signed every rule. Thanks.' : left === 1 ? '1 rule needs your signature.' : `${left} rules need your signature.`}</p>}
+        </div>
+      )}
       <ul className="pt-rules">
         {s.rules.map((r) => {
           const cur = currentVersion(s, r.id);
@@ -34,9 +36,7 @@ export function Rules() {
             <li key={r.id} className={ok ? 'pt-card' : 'pt-card pt-need'}>
               <div className="pt-rule-hd">
                 <h2>{r.title}</h2>
-                <span className="mono">
-                  v{cur.version} · {whenDay(cur.at)}
-                </span>
+                <span className="mono">Updated {whenDay(cur.at)}</span>
               </div>
               {cur.version > 1 && (
                 <p className="pt-note">

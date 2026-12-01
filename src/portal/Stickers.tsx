@@ -34,13 +34,13 @@ export default function Stickers() {
         One for every unit: the landing-gear post on trailers, inside the driver’s door on trucks. Print on outdoor label stock.
       </p>
       <div className="pt-row2 pt-noprint">
-        <button className="pt-btn red" type="button" onClick={() => window.print()}>
+        <button className="pt-btn red" type="button" disabled={units.length === 0} onClick={() => window.print()}>
           <Icon name="file" /> Print stickers
         </button>
       </div>
       <p className="pt-fine pt-noprint">
         These point at {origin}/portal. {units.some((u) => u.sample) && <Sample>Sample units</Sample>}
-        {units.length === 0 && ' Add the trucks and trailers on the Units page first.'}
+        {units.length === 0 && ' No trucks or trailers yet: add them on Trucks and trailers, or let drivers add them as they go. Then print.'}
       </p>
       <ul className="pt-stickers">
         {units.map((u) => {
