@@ -40,6 +40,10 @@ export default function PortalApp() {
   const sign = me ? toSign(s, me.id).length : 0;
   const news = unseenPosts(s).length;
   const office = useLocation().pathname.startsWith('/portal/office');
+  // Signed in as the office (Daniel or David): the logo and the first tabs lead back to the office
+  // side, with the count of problems not fixed yet, so they never get stuck on the driver screens.
+  const isOffice = m.session.kind === 'office';
+  const notFixed = isOffice ? s.reports.filter((r) => r.status !== 'Fixed').length : 0;
 
   if (m.mode === 'loading')
     return (
@@ -58,7 +62,7 @@ export default function PortalApp() {
       <PracticeBar />
       <header className="pt-head">
         <div className="pt-bar">
-          <Link className="pt-brand" to="/portal" aria-label="FX4 team portal home">
+          <Link className="pt-brand" to={isOffice ? '/portal/office' : '/portal'} aria-label={isOffice ? 'FX4 team portal: office home' : 'FX4 team portal home'}>
             <FX4Mark className="pt-brand-mark" />
             <span>
               <b>Team portal</b>
@@ -90,7 +94,14 @@ export default function PortalApp() {
           </Link>
         </div>
         <nav className="pt-tabs" aria-label="Portal">
-          <Tab to="/portal" end icon="home" label="Home" />
+          {isOffice ? (
+            <>
+              <Tab to="/portal/office" end icon="home" label="Office" />
+              <Tab to="/portal/office/maintenance" icon="wrench" label="Problems" badge={notFixed} badgeLabel="not fixed" />
+            </>
+          ) : (
+            <Tab to="/portal" end icon="home" label="Home" />
+          )}
           <Tab to="/portal/guides" icon="book" label="Guides" />
           <Tab to="/portal/rules" icon="shield" label="Rules" badge={sign} />
           <Tab to="/portal/team" icon="users" label="Team" badge={news} badgeLabel="new announcement" />

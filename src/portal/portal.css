@@ -192,7 +192,7 @@
 .pt .pt-check{display:flex;gap:10px;align-items:flex-start;margin:14px 0 0;font-weight:600;cursor:pointer}
 .pt .pt-check input{flex:none;width:22px;height:22px;margin:2px 0 0;padding:0;accent-color:var(--navy)}
 .pt-thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.pt-thumbs img{width:72px;height:72px;object-fit:cover;border:1px solid var(--rule);border-radius:4px}
+.pt-thumbs img{width:120px;height:120px;object-fit:cover;border:1px solid var(--rule);border-radius:4px;display:block}
 .pt-done{display:flex;gap:12px;align-items:flex-start;border-left:5px solid #2e7d4a;color:#1d5a2d}
 .pt-done p{margin:0;color:var(--ink)}
 .pt-inline{display:flex;align-items:center;gap:10px;font-weight:700}

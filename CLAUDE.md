@@ -93,7 +93,7 @@ The FX4 team portal (Option C in Robert's pitch deck; Daniel okayed the full bui
 | `api/portal.ts` | The server: tables, sign-in, who may do what, reports and photos, alerts, CSV exports |
 | `src/portal/types.ts` | Shapes shared by the screens and the server |
 | `src/portal/store.ts` | The data layer: live, demo or practice, actions, keep-until dates |
-| `src/portal/PortalApp.tsx` | Start-up, routes, header, tabs, the offline, error and demo bars |
+| `src/portal/PortalApp.tsx` | Start-up, routes, header, tabs (signed in as the office: Office and Problems, with the count not fixed, in place of Home), the offline, error and demo bars |
 | `src/portal/tours.ts`, `Tour.tsx` | The guided tours: steps for the office and driver tours; the dimmed screen, ring, arrow and card; the practice bar and "Show me how" buttons |
 | `src/portal/Driver.tsx` | Home, signing in on a phone, asking to join and waiting, trailer and truck pages (and adding one), report a problem, team, announcements |
 | `src/portal/handbook.ts` | The standard handbook to start from: rules, sources, open questions, and the plain-text copy for the lawyer |
