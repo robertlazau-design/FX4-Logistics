@@ -405,6 +405,18 @@
 .pt-recent li{display:flex;justify-content:space-between;gap:8px;padding:4px 0}
 .pt-keep-line{margin:6px 0 0}
 
+/* Questions for Daniel, one at a time (Admin.tsx OneAtATime). */
+.pt-one{max-width:720px;border-top:5px solid var(--navy)}
+.pt-one h2:focus{outline:none}
+.pt-one h2:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+.pt-qprog{height:8px;margin:12px 0 4px;border-radius:4px;background:var(--rule-2);overflow:hidden}
+.pt-qprog span{display:block;height:100%;background:#2e7d4a}
+.pt-saved{margin:6px 0 0;font-weight:600;color:#2e7d4a}
+.pt-saved:empty{margin:0}
+.pt-one-where{margin:10px 0 0}
+.pt-one .pt-asks{margin:8px 0 4px}
+.pt-one-all{display:flex;margin-top:12px}
+
 /* Standard handbook on the office side (Admin.tsx StarterHandbook) */
 .pt-starter{padding:0;margin:0}
 .pt-starter-list{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}
