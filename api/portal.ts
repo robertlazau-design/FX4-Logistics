@@ -1017,11 +1017,29 @@ export function createPortal(d: Deps) {
   };
 }
 
+/* ---------- The database waking up ---------- */
+
+// The free Neon database switches off after a few idle minutes. The first query after that can
+// arrive while it's still starting, and Neon answers "taking longer than expected to become
+// active", marked retryable: the query never ran, so waiting and asking again is safe. Up to
+// 3 more tries over about 6 seconds; any other error goes straight through.
+export const wakingUp = (e: unknown) => /"neon:retryable"\s*:\s*true|taking longer than expected to become active/i.test(String(e instanceof Error ? e.message : e));
+export async function whileWaking<T>(run: () => Promise<T>, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await run();
+    } catch (e) {
+      if (i >= 3 || !wakingUp(e)) throw e;
+      await wait(1000 * (i + 1));
+    }
+  }
+}
+
 /* ---------- Wiring for Vercel ---------- */
 
 function realDeps(env: Env): Deps {
   const sql = neon(env.DATABASE_URL!);
-  const db: Db = { q: (text, params = []) => sql.query(text, params) as Promise<Row[]> };
+  const db: Db = { q: (text, params = []) => whileWaking(() => sql.query(text, params) as Promise<Row[]>) };
 
   // Trimmed: a pasted setting with a stray space or line break would fail Twilio's sign-in.
   const sid = env.TWILIO_ACCOUNT_SID?.trim();

@@ -2,7 +2,7 @@
 // Run: npm test
 import { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
-import { createPortal, looksLikeACode, SmsError, type Deps } from '../api/portal';
+import { createPortal, looksLikeACode, SmsError, whileWaking, type Deps } from '../api/portal';
 import { STARTER_HANDBOOK, starterText } from '../src/portal/handbook';
 
 describe('standard handbook', () => {
@@ -114,5 +114,44 @@ describe('when a text code fails', () => {
     expect(r.status).toBe(502);
     expect(errors.join('\n')).toContain('Twilio 401 error 20003');
     expect(errors.join('\n')).not.toMatch(/555|0199/);
+  });
+});
+
+describe('when the database is waking up', () => {
+  const asleep = () =>
+    new Error(
+      'Server error (HTTP status 500): {"message":"The endpoint is taking longer than expected to become active. Please wait a moment and try again.","neon:retryable":true}',
+    );
+  const noWait = async () => {};
+
+  it('waits and tries again until it answers', async () => {
+    let calls = 0;
+    const r = await whileWaking(async () => {
+      calls++;
+      if (calls < 3) throw asleep();
+      return 'ok';
+    }, noWait);
+    expect(r).toBe('ok');
+    expect(calls).toBe(3);
+  });
+
+  it('gives up after 3 more tries', async () => {
+    let calls = 0;
+    const run = whileWaking(async () => {
+      calls++;
+      throw asleep();
+    }, noWait);
+    await expect(run).rejects.toThrow(/become active/);
+    expect(calls).toBe(4);
+  });
+
+  it('never retries any other error', async () => {
+    let calls = 0;
+    const run = whileWaking(async () => {
+      calls++;
+      throw new Error('duplicate key value violates unique constraint');
+    }, noWait);
+    await expect(run).rejects.toThrow(/duplicate key/);
+    expect(calls).toBe(1);
   });
 });
