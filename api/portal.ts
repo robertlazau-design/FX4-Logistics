@@ -93,6 +93,11 @@ const MAX_PHOTOS = 6;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const SCHEMA = '3';
 const MAX_WAITING = 25; // join requests waiting for the office at once
+// "Ask to join" is open to anyone, so it could be used to send texts to numbers that bill per
+// message (SMS pumping). Twilio's Fraud Guard and Geo permissions are the main guard; this caps
+// how many join texts go out in total, whoever asks.
+const JOIN_TEXTS_HOUR = 30;
+const JOIN_TEXTS_DAY = 100;
 const MAX_UNCHECKED = 30; // units drivers added that the office hasn't checked yet
 
 class Fail extends Error {
@@ -147,6 +152,13 @@ const str = (v: unknown, name: string, min: number, max: number) => {
   if (t.length < min) return fail(400, min <= 1 ? `${name} is missing.` : `${name} is too short.`);
   if (t.length > max) return fail(400, `${name} is too long (${max} characters at most).`);
   return t;
+};
+// A name or label on one line: no line breaks or other control characters (they'd end up in
+// alert email subjects and the CSV exports).
+const oneLine = (t: string) => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+const nameOf = (v: unknown, label: string, min: number) => {
+  const t = oneLine(str(v, label, min, 80));
+  return t.length < min ? fail(400, `${label} is too short.`) : t;
 };
 const optStr = (v: unknown, name: string, max: number) => (v === undefined || v === null || v === '' ? '' : str(v, name, 0, max));
 const oneOf = <T extends string>(v: unknown, list: readonly T[], name: string): T => (list.includes(v as T) ? (v as T) : fail(400, `${name} isn’t one of the choices.`));
@@ -523,30 +535,35 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
   // number proves it's theirs; then they wait for the office's OK. If the number already belongs
   // to someone on the team, the same code simply signs them in.
   async 'join-send'({ req, d }, b) {
-    str(b.name, 'Your name', 2, 80);
+    nameOf(b.name, 'Your name', 2);
     const phone = e164(str(b.phone, 'Your cell number', 7, 20));
     if (!d.sms) fail(503, 'Text codes aren’t switched on yet. Call the office.');
     await limit(d, 'send', phone, 3, 15 * MIN, 'That’s 3 codes in 15 minutes. Wait a bit, or call the office.');
     await limit(d, 'send', phone, 10, DAY, 'Too many codes today for that number. Call the office.');
     await limit(d, 'send-ip', ipOf(req), 20, HOUR, 'Too many codes from here. Try again in an hour, or call the office.');
+    await limit(d, 'join-all', 'all', JOIN_TEXTS_HOUR, HOUR, 'Lots of people are asking to join right now. Try again in an hour, or call the office.');
+    await limit(d, 'join-all', 'all', JOIN_TEXTS_DAY, DAY, 'Lots of people asked to join today. Try again tomorrow, or call the office.');
     const known = await d.db.q(`SELECT 1 FROM people WHERE phone = $1 AND active`, [phone]);
     if (!known.length) {
       const w = await d.db.q(`SELECT count(*)::int AS n FROM people WHERE pending AND active`);
       if (w[0].n >= MAX_WAITING) fail(429, 'Too many people are waiting for the office right now. Call the office.');
     }
     const tried = await attempt(d, 'send', phone);
+    const total = await attempt(d, 'join-all', 'all');
     await attempt(d, 'send-ip', ipOf(req));
     try {
       await d.sms!.send(phone);
     } catch (e) {
+      // Refused texts cost nothing, so they don't use up the total either.
       await unAttempt(d, tried);
+      await unAttempt(d, total);
       textFailed(e, 'send');
     }
     return json({ ok: true, last2: phone.slice(-2) });
   },
 
   async 'join-check'({ d }, b) {
-    const name = str(b.name, 'Your name', 2, 80);
+    const name = nameOf(b.name, 'Your name', 2);
     const phone = e164(str(b.phone, 'Your cell number', 7, 20));
     const code = typeof b.code === 'string' ? b.code.trim() : '';
     if (!/^\d{4,10}$/.test(code)) fail(400, 'Type the numbers from the text.');
@@ -828,7 +845,7 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
 
   async 'person-save'({ d, a }, b) {
     needOffice(a);
-    const name = str(b.name, 'Name', 1, 80);
+    const name = nameOf(b.name, 'Name', 1);
     const role = oneOf(b.role, ROLE_LIST, 'Role');
     const title = optStr(b.title, 'Job title', 80);
     const phone = typeof b.phone === 'string' && b.phone.trim() ? e164(b.phone) : null;
@@ -1133,7 +1150,7 @@ function realDeps(env: Env): Deps {
             const r = await fetch('https://api.resend.com/emails', {
               method: 'POST',
               headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-              body: JSON.stringify({ from: env.ALERT_FROM, to, subject, text }),
+              body: JSON.stringify({ from: env.ALERT_FROM, to, subject: oneLine(subject), text }),
             });
             if (!r.ok) throw new Error(`Resend ${r.status}`);
           },

@@ -106,6 +106,26 @@ describe('when a text code fails', () => {
     expect(codes[20]).toBe(429);
   });
 
+  it('refused texts don’t use up the total for joining', async () => {
+    const done = quiet();
+    const handle = await portalWith(new SmsError(403, 21608));
+    const codes: number[] = [];
+    for (let i = 0; i < 40; i++)
+      codes.push(
+        (
+          await handle(
+            new Request('https://www.fx4logistics.com/api/portal?op=join-send', {
+              method: 'POST',
+              headers: { 'x-fx4-portal': '1', 'content-type': 'application/json', 'x-forwarded-for': `198.51.100.${i}` },
+              body: JSON.stringify({ name: 'Ray Driver', phone: `(503) 555-${2000 + i}` }),
+            }),
+          )
+        ).status,
+      );
+    done();
+    expect(codes.every((c) => c === 502)).toBe(true);
+  });
+
   it('logs Twilio’s status and code, never the number, and asks to try again', async () => {
     errors.length = 0;
     const done = quiet();
