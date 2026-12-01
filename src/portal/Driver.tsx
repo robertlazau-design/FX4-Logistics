@@ -115,8 +115,10 @@ function Waiting({ name }: { name: string }) {
           <b>Demo:</b> open the office side (link in the yellow bar), OK the request on the Team list, then come back and pick your name.
         </p>
       )}
-      <Link className="pt-btn line block" to="/portal/guides">
-        Open the guides while you wait
+      <h2 className="pt-h2">While you wait</h2>
+      <TourButton who="driver" label="Take the 2-minute tour" sub="A practice run. Nothing you tap is real." />
+      <Link className="pt-btn line block" to="/portal/start">
+        <Icon name="flag" /> Read your first week
       </Link>
       <CallDavid block />
       {live && (
@@ -318,6 +320,8 @@ export function WhoAmI() {
             Sign out
           </button>
         </div>
+        <TourButton who="office" label="Show me how again" sub="The 3-minute practice run of the office side. Nothing you tap is real." />
+        <TourButton who="driver" label="See the driver side" sub="The 2-minute practice run drivers get. Nothing you tap is real." className="pt-alert tour-cta quiet" />
       </Page>
     );
 
@@ -477,6 +481,15 @@ export function WhoAmI() {
           Not on the list? Ask to join
         </Link>
       )}
+      {me && (
+        <>
+          <h2 className="pt-h2">Help</h2>
+          <TourButton who="driver" label="Show me how again" sub="The 2-minute practice run. Nothing you tap is real." />
+          <Link className="pt-btn line block" to="/portal/start">
+            <Icon name="flag" /> Your first week
+          </Link>
+        </>
+      )}
       <p className="pt-fine">
         New number, or stuck? Call the office at <a href={OFFICE.tel}>{OFFICE.phone}</a>.
       </p>
@@ -515,25 +528,67 @@ export function SignedInAs({ action }: { action: string }) {
 /* ---------- Home ---------- */
 
 const BIG = [
-  { to: '/portal/units', icon: 'qr', label: 'Scan my trailer', sub: 'Lock, guides and specs' },
+  { to: '/portal/units', icon: 'qr', label: 'My truck or trailer', sub: 'Scan its sticker: lock, guides, specs' },
   { to: '/portal/guides/accident', icon: 'alert', label: 'After a crash', sub: 'Step by step', red: true },
   { to: '/portal/guides/breakdown', icon: 'wrench', label: 'Breakdown', sub: 'Get safe, call David', red: true },
   { to: '/portal/guides/inspection', icon: 'clipboard', label: 'Inspection stop', sub: 'What to hand over' },
   { to: '/portal/report', icon: 'camera', label: 'Report a problem', sub: 'With photos' },
 ] as const;
 
+// The first time a driver is in on this phone, Home says hello and offers the tour and the
+// first-week page, once. Any of its three buttons closes it for good on this phone.
+const WELCOME = (id: string) => `fx4-portal-welcome-v1:${id}`;
+function useWelcome(id: string | undefined, on: boolean) {
+  const [closed, setClosed] = useState(false);
+  const seen = useMemo(() => {
+    if (!id || !on) return true;
+    try {
+      return localStorage.getItem(WELCOME(id)) === 'done';
+    } catch {
+      return true;
+    }
+  }, [id, on]);
+  const done = () => {
+    setClosed(true);
+    try {
+      if (id) localStorage.setItem(WELCOME(id), 'done');
+    } catch {
+      /* private browsing: it shows again next time, no harm */
+    }
+  };
+  return [!seen && !closed, done] as const;
+}
+
 export function Home() {
   const s = usePortal();
   const m = useMeta();
-  const pending = m.mode === 'live' && m.session.kind === 'pending';
+  const live = m.mode === 'live';
+  const pending = live && m.session.kind === 'pending';
+  const office = live && m.session.kind === 'office';
   const me = personOf(s, s.me);
+  const stranger = !me && !pending && !office;
   const sign = me ? toSign(s, me.id) : [];
   const news = unseenPosts(s);
+  const [welcome, welcomed] = useWelcome(me?.id, live && !m.practice);
   const [q, setQ] = useState('');
   const hits = useMemo(() => search(q, s), [q, s]);
   return (
     <Page title={me ? `Hi, ${me.sample ? me.name : me.name.split(' ')[0]}` : 'FX4 Team'} kicker="FX4 team portal">
-      {(!me || sign.length > 0 || news.length > 0) && (
+      {stranger && (
+        <section className="pt-card pt-welcome" aria-labelledby="pt-welcome-h">
+          <h2 id="pt-welcome-h">First time here?</h2>
+          <p>Sign in once on this phone with a code we text you. No password. Not on the list yet? You can ask to join.</p>
+          <Link className="pt-btn red block" to="/portal/me">
+            Sign in or ask to join
+          </Link>
+          <TourButton who="driver" label="Take the 2-minute tour first" sub="A practice run. Nothing you tap is real." className="pt-alert tour-cta quiet" />
+          <Link className="pt-welcome-more" to="/portal/start">
+            What new drivers ask in their first week
+          </Link>
+        </section>
+      )}
+
+      {(pending || sign.length > 0 || news.length > 0) && (
         <div className="pt-alerts">
           {pending && (
             <Link className="pt-alert" to="/portal/me">
@@ -541,16 +596,6 @@ export function Home() {
               <span>
                 <b>Waiting for the office’s OK</b>
                 <small>Guides work now. Tap to check.</small>
-              </span>
-              <Icon name="chevron" size={20} />
-            </Link>
-          )}
-          {!me && !pending && (
-            <Link className="pt-alert" to="/portal/start">
-              <Icon name="flag" />
-              <span>
-                <b>New here? Start here</b>
-                <small>Sign in, sign the rules, meet your truck</small>
               </span>
               <Icon name="chevron" size={20} />
             </Link>
@@ -578,7 +623,23 @@ export function Home() {
         </div>
       )}
 
-      {!me && !pending && <TourButton who="driver" label="Show me how it works" sub="A 2-minute practice run. Nothing you tap is real." />}
+      {me && welcome && (
+        <section className="pt-card pt-welcome" aria-labelledby="pt-welcome-h">
+          <h2 id="pt-welcome-h">You’re in, {me.name.split(' ')[0]}.</h2>
+          <p>First time? Take the 2-minute tour, or go through your first week one step at a time.</p>
+          <div className="pt-row2">
+            <TourButton who="driver" label="Take the tour" className="pt-btn red" plain onStart={welcomed} />
+            <Link className="pt-btn line" to="/portal/start" onClick={welcomed}>
+              Start your first week
+            </Link>
+          </div>
+          <button className="pt-linkbtn" type="button" onClick={welcomed}>
+            I’ve got it
+          </button>
+        </section>
+      )}
+
+      {pending && <TourButton who="driver" label="While you wait: take the 2-minute tour" sub="A practice run. Nothing you tap is real." />}
 
       <div className="pt-big">
         {BIG.map((b) => (
@@ -624,18 +685,14 @@ export function Home() {
         </div>
       )}
 
-      <div className="pt-row2">
-        <Link className="pt-btn line" to="/portal/guides">
-          All guides
-        </Link>
-        <Link className="pt-btn line" to="/portal/news">
-          Announcements
-        </Link>
-      </div>
-      <Link className="pt-btn line block" to="/portal/start">
-        <Icon name="flag" /> New here? Start here
-      </Link>
-      {me && <TourButton who="driver" label="Show me how it works" sub="A 2-minute practice run. Nothing you tap is real." className="pt-alert tour-cta quiet" />}
+      {!stranger && !office && !welcome && (
+        <div className="pt-row2">
+          <Link className="pt-btn line" to="/portal/start">
+            <Icon name="flag" /> Your first week
+          </Link>
+          <TourButton who="driver" label="Show me how" className="pt-btn line" plain />
+        </div>
+      )}
     </Page>
   );
 }
@@ -735,7 +792,7 @@ export function Units() {
   const canAdd = useCanAdd();
   const [adding, setAdding] = useState(false);
   return (
-    <Page title="Scan my trailer" back={{ to: '/portal', label: 'Home' }}>
+    <Page title="My truck or trailer" back={{ to: '/portal', label: 'Home' }}>
       <div className="pt-card pt-how">
         <Icon name="qr" size={32} />
         <p>
@@ -744,7 +801,7 @@ export function Units() {
       </div>
       <h2 className="pt-h2">Or pick it here</h2>
       {locked && <NeedSignIn what="FX4’s trucks and trailers" />}
-      {!locked && s.units.length === 0 && <p className="pt-fine">No units on the list yet.{canAdd ? ' Add yours below.' : ''}</p>}
+      {!locked && s.units.length === 0 && <p className="pt-fine">No trucks or trailers on the list yet.{canAdd ? ' Add yours below.' : ''}</p>}
       <ul className="pt-units">
         {s.units.map((u) => (
           <li key={u.id}>
@@ -789,35 +846,37 @@ export function Units() {
 export function UnitPage() {
   const { id } = useParams();
   const s = usePortal();
+  const office = useMeta().session.kind === 'office';
   const unit = unitOf(s, id);
   const locked = useLocked();
   const canAdd = useCanAdd();
   if (!unit && locked)
     return (
-      <Page title={`Unit ${id ?? ''}`} back={{ to: '/portal/units', label: 'All units' }}>
-        <NeedSignIn what="this unit’s lock, guides and specs" />
+      <Page title={`Truck or trailer ${id ?? ''}`} back={{ to: '/portal/units', label: 'All trucks and trailers' }}>
+        <NeedSignIn what="its lock, guides and specs" />
         <CallDavid block />
       </Page>
     );
   if (!unit)
     return (
-      <Page title={canAdd ? `Unit ${id ?? ''} isn’t on the list` : 'Unit not found'} back={{ to: '/portal/units', label: 'All units' }}>
+      <Page title={canAdd ? `${id ?? ''} isn’t on the list yet` : 'Not on the list'} back={{ to: '/portal/units', label: 'All trucks and trailers' }}>
         {canAdd ? (
           <>
             <p>Is that the number painted on it? Add it, and the office checks it.</p>
             <AddUnit key={id} id={id} />
           </>
         ) : (
-          <p>There’s no FX4 unit with that number. Try scanning the sticker again, or call David.</p>
+          <p>There’s no FX4 truck or trailer with that number. Try scanning the sticker again, or call David.</p>
         )}
         <CallDavid block />
       </Page>
     );
   const open = s.reports.filter((r) => r.unit === unit.id && r.status !== 'Fixed');
+  const specs = office ? unit.specs : unit.specs.filter((x) => x.v);
   return (
     <Page
       title={unit.label}
-      back={{ to: '/portal/units', label: 'All units' }}
+      back={{ to: '/portal/units', label: 'All trucks and trailers' }}
       kicker={unit.sample ? <>{unit.kindLabel} · <Sample>Sample unit</Sample></> : unit.checked === false ? <>{unit.kindLabel} · <span className="pt-tbd">New: the office checks it</span></> : unit.kindLabel}
     >
       <div className="pt-unitart">
@@ -886,15 +945,20 @@ export function UnitPage() {
         </>
       )}
 
-      <h2 className="pt-h2">Specs</h2>
-      <dl className="pt-sheet">
-        {unit.specs.map((x) => (
-          <div key={x.k}>
-            <dt>{x.k}</dt>
-            <dd>{x.v ?? <Tbd />}</dd>
-          </div>
-        ))}
-      </dl>
+      {/* Drivers see the specs the office has filled in; the office also sees what's left to fill in. */}
+      {specs.length > 0 && (
+        <>
+          <h2 className="pt-h2">Specs</h2>
+          <dl className="pt-sheet">
+            {specs.map((x) => (
+              <div key={x.k}>
+                <dt>{x.k}</dt>
+                <dd>{x.v ?? <Tbd />}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
     </Page>
   );
 }
@@ -905,6 +969,7 @@ export function Report() {
   const s = usePortal();
   const m = useMeta();
   const live = m.mode === 'live';
+  const locked = useLocked();
   const location = useLocation();
   const by = s.me ?? '';
   const [busy, setBusy] = useState(false);
@@ -983,7 +1048,7 @@ export function Report() {
           <Icon name="check" size={32} />
           <p>
             <b>{unitOf(s, unit)?.label}</b>: {kind.toLowerCase()} report saved at {when(sentAt)}
-            {urgent ? ', marked urgent' : ''}. It’s on the office {crash ? 'maintenance board and the accident record' : roadside ? 'inspection record, with its 15-day deadline' : 'maintenance board'}.
+            {urgent ? ', marked urgent' : ''}. Daniel and David see it on their Problems list{crash ? ' and the accident record' : roadside ? ' and the inspection record, with its 15-day deadline' : ''}.
           </p>
         </div>
         {photoNote && (
@@ -1018,6 +1083,24 @@ export function Report() {
               ? 'Practice: nothing was sent. In the real portal, Daniel and David see it right away.'
               : 'Demo: nothing was sent. The report is saved in this browser only, and the office side on this same browser shows it. In the real portal, Daniel and David get it right away.'}
         </p>
+      </Page>
+    );
+
+  // Someone who can't send a report yet gets the way in, not a form they'd fill for nothing.
+  if (locked)
+    return (
+      <Page title="Report a problem" back={{ to: '/portal', label: 'Home' }}>
+        <NeedSignIn what="the report form" />
+        <CallDavid label="Can’t wait? Call David" block />
+      </Page>
+    );
+  if (live && m.session.kind === 'office')
+    return (
+      <Page title="Report a problem" back={{ to: '/portal/office', label: 'Office' }}>
+        <p className="pt-lede">You’re signed in as the office. Drivers send reports from their own phones, and they land on your Problems list.</p>
+        <Link className="pt-btn block" to="/portal/office/maintenance">
+          Open Problems
+        </Link>
       </Page>
     );
 
@@ -1058,7 +1141,7 @@ export function Report() {
         )}
 
         <fieldset className="pt-chips">
-          <legend>What happened?</legend>
+          <legend>Kind of problem</legend>
           {REPORT_KINDS.map((k) => (
             <label key={k} className={k === kind ? 'pt-on' : undefined}>
               <input type="radio" name="kind" value={k} checked={k === kind} onChange={() => setKind(k)} />
@@ -1066,6 +1149,13 @@ export function Report() {
             </label>
           ))}
         </fieldset>
+        <p className="pt-fine pt-kindhint">Defect: something isn’t working. Damage: something got hit or broken.</p>
+
+        {crash && (
+          <p className="pt-note">
+            <b>Everyone safe?</b> Call 911 if anyone is hurt, then call David. Fill this in once you can.
+          </p>
+        )}
 
         {(crash || roadside) && (
           <fieldset className="pt-sub">
@@ -1107,9 +1197,6 @@ export function Report() {
                 </label>
                 <label htmlFor="pt-police">Police report number, if you have it</label>
                 <input id="pt-police" value={police} onChange={(e) => setPolice(e.target.value)} />
-                <p className="pt-fine">
-                  <Tbd>From Daniel</Tbd> His insurer’s wording for what to say and write about a crash.
-                </p>
               </>
             )}
             {roadside && (
@@ -1132,8 +1219,10 @@ export function Report() {
         <label htmlFor="pt-text">{crash ? 'What happened?' : roadside ? 'What did they find?' : 'What’s wrong?'}</label>
         <textarea id="pt-text" rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder={crash ? 'What happened, in order' : roadside ? 'Example: one violation, clearance light out' : 'Example: right rear marker light is out'} />
 
-        <label htmlFor="pt-photos">Photos</label>
-        <input id="pt-photos" type="file" accept="image/*" multiple onChange={(e) => setFiles([...(e.target.files ?? [])].slice(0, 6))} />
+        <input id="pt-photos" className="sr pt-filein" type="file" accept="image/*" multiple onChange={(e) => setFiles([...(e.target.files ?? [])].slice(0, 6))} />
+        <label htmlFor="pt-photos" className="pt-btn line block pt-addphotos">
+          <Icon name="camera" /> {files.length ? `${files.length} ${files.length === 1 ? 'photo' : 'photos'} added · change` : 'Add photos'}
+        </label>
         {previews.length > 0 && (
           <div className="pt-thumbs">
             {previews.map((src, i) => (

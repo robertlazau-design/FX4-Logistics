@@ -24,7 +24,11 @@ function useTargetBox(step: TourStep | undefined, key: string) {
     if (!step?.target) return;
     let el: HTMLElement | null = null;
     let raf = 0;
-    let scrolled = false;
+    // Scroll the target into view, and again if something else moved the page in the first few
+    // seconds (a new screen jumps to the top and takes focus right after the tour opens it).
+    let scrolls = 0;
+    let lastScroll = 0;
+    let foundAt = 0;
     const start = performance.now();
     const tick = () => {
       if (!el || !el.isConnected) {
@@ -33,11 +37,15 @@ function useTargetBox(step: TourStep | undefined, key: string) {
         if (!el && performance.now() - start > 5000) return setLost(true);
       }
       if (el) {
-        if (!scrolled) {
-          scrolled = true;
+        const r = el.getBoundingClientRect();
+        const now = performance.now();
+        if (!foundAt) foundAt = now;
+        const off = r.top < 0 || r.bottom > innerHeight;
+        if (scrolls === 0 || (off && scrolls < 4 && now - foundAt < 3000 && now - lastScroll > 700)) {
+          scrolls++;
+          lastScroll = now;
           el.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
         }
-        const r = el.getBoundingClientRect();
         setBox((b) => {
           const n = { x: Math.round(r.left - PAD), y: Math.round(r.top - PAD), w: Math.round(r.width + PAD * 2), h: Math.round(r.height + PAD * 2) };
           return b && b.x === n.x && b.y === n.y && b.w === n.w && b.h === n.h ? b : n;
@@ -228,24 +236,58 @@ export function PracticeBar() {
 }
 
 // The button that starts a tour: "Show me how".
-export function TourButton({ who, label, sub, className = 'pt-alert tour-cta' }: { who: 'office' | 'driver'; label: string; sub: string; className?: string }) {
+// Whether this browser has started a side's tour, so the office's setup checklist can tick it off.
+const TAKEN = (who: 'office' | 'driver') => `fx4-portal-tour-taken-${who}`;
+export function tourTaken(who: 'office' | 'driver') {
+  try {
+    return localStorage.getItem(TAKEN(who)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+// `plain` draws just the label, for a button inside a card; `onStart` lets that card close itself.
+export function TourButton({
+  who,
+  label,
+  sub = '',
+  className = 'pt-alert tour-cta',
+  plain = false,
+  onStart,
+}: {
+  who: 'office' | 'driver';
+  label: string;
+  sub?: string;
+  className?: string;
+  plain?: boolean;
+  onStart?: () => void;
+}) {
   const nav = useNavigate();
   const m = useMeta();
   if (m.practice) return null;
+  const go = () => {
+    try {
+      localStorage.setItem(TAKEN(who), '1');
+    } catch {
+      /* private browsing: the checklist just won't tick */
+    }
+    onStart?.();
+    startPractice(who);
+    tour.start(who);
+    nav(TOUR_START[who]);
+  };
+  if (plain)
+    return (
+      <button type="button" className={className} onClick={go}>
+        <Icon name="flag" /> {label}
+      </button>
+    );
   return (
-    <button
-      type="button"
-      className={className}
-      onClick={() => {
-        startPractice(who);
-        tour.start(who);
-        nav(TOUR_START[who]);
-      }}
-    >
+    <button type="button" className={className} onClick={go}>
       <Icon name="flag" />
       <span>
         <b>{label}</b>
-        <small>{sub}</small>
+        {sub && <small>{sub}</small>}
       </span>
       <Icon name="chevron" size={20} />
     </button>

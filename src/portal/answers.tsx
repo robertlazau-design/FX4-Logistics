@@ -46,7 +46,7 @@ export const OTHER_ASKS: { group: string; items: Ask[] }[] = [
         q: 'FX4’s drug and alcohol testing policy, for the rules.',
         std: 'The federal rules as written (49 CFR part 382): tests before hire, at random, after certain crashes, on reasonable suspicion, and before and after a return to duty, plus a Clearinghouse check before hire and every year.',
       },
-      { key: 'q.handbook', q: 'The handbook and the sign-off wording, reviewed by FX4’s lawyer.', where: { to: '/portal/office/sign-offs', label: 'Add it on Handbook and sign-offs once the lawyer has read it' } },
+      { key: 'q.handbook', q: 'The handbook and the sign-off wording, reviewed by FX4’s lawyer.', where: { to: '/portal/office/sign-offs', label: 'Add it on Rules and sign-offs once the lawyer has read it' } },
       {
         key: 'q.ifta',
         q: 'Does FX4 file IFTA fuel tax reports? It changes which fuel records drivers keep.',
@@ -81,8 +81,9 @@ export function askCounts(answers: Record<string, unknown> = {}) {
   return { confirm, open: left.length - confirm, answered: allAsks().filter((a) => answers[a.key]).length };
 }
 
-// One spot on a driver screen: FX4's answer, the standard one tagged "to confirm", or what's
-// still to come from Daniel.
+// One spot on a driver screen: FX4's answer, or until Daniel gives one, the usual answer. Drivers
+// never see the office's notes ("Standard, to confirm", "From Daniel"): those show only to the
+// office, so Daniel can see what's left. A question with no usual answer shows drivers nothing.
 export function FromFx4({ k, daniel, std, hold, className = 'pt-fx4' }: { k: string; daniel: string; std?: string; hold?: boolean; className?: string }) {
   const s = usePortal();
   const office = useMeta().session.kind === 'office';
@@ -93,12 +94,21 @@ export function FromFx4({ k, daniel, std, hold, className = 'pt-fx4' }: { k: str
         <span className="pt-fx4tag">FX4</span> {a.mode === 'change' ? a.text : std}
       </p>
     );
-  if (std && hold && !office)
-    return (
-      <p className={className}>
-        <Tbd>Coming from FX4</Tbd> Until it’s here, ask David.
-      </p>
-    );
+  if (!office) {
+    if (std && hold)
+      return (
+        <p className={className}>
+          <b>Ask David.</b> FX4’s own steps for this are on the way.
+        </p>
+      );
+    if (std)
+      return (
+        <p className={className}>
+          <span className="pt-usual">Usually</span> {std} <span className="pt-unsure">Not sure? Ask David.</span>
+        </p>
+      );
+    return null;
+  }
   if (std)
     return (
       <p className={className}>

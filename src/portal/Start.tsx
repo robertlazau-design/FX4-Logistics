@@ -68,7 +68,7 @@ export const START_STEPS: StartStep[] = [
     id: 'units',
     title: 'Meet your truck and trailer',
     text: 'Scan the sticker on the landing-gear post or inside the driver’s door: the lock, the guides and the specs.',
-    to: { href: '/portal/units', label: 'Scan my trailer' },
+    to: { href: '/portal/units', label: 'My truck or trailer' },
   },
   {
     id: 'everyday',

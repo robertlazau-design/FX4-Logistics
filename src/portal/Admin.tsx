@@ -2,10 +2,11 @@
 // only the accounts on the office list get in; the server checks every office action. Here:
 // what needs attention, announcements, the team list (with the checklist for when a driver
 // leaves and switching a phone off, and OK-ing drivers who asked to join), trucks and trailers
-// (checking the ones drivers added), the sign-off record and handbook, the maintenance board,
+// (checking the ones drivers added), the sign-off record and handbook, the Problems board,
 // crashes and inspections, and the questions only Daniel can answer (keep or change each one).
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { SITE_URL } from '../seo';
 import { UNIT_DEFAULTS } from './data';
 import { guideBySlug } from './guides';
 import { STARTER_HANDBOOK, starterText, type StarterRule } from './handbook';
@@ -40,7 +41,7 @@ import {
   type AnswerMode,
 } from './store';
 import { Icon, Page, Sample, Std, Tbd } from './ui';
-import { TourButton } from './Tour';
+import { TourButton, tourTaken } from './Tour';
 
 const driversOf = (s: State) => s.people.filter((p) => p.role === 'driver' && p.active !== false && !p.pending);
 const waitingOf = (s: State) => s.people.filter((p) => p.pending && p.active !== false);
@@ -120,13 +121,171 @@ function unitStatus(s: State, u: Unit) {
 }
 const cls = (status: string) => `pt-status s-${status.replace(/\s/g, '').toLowerCase()}`;
 
+// The link drivers need, and a ready message to send it with. Opening the text app sends nothing:
+// Daniel or David picks the people and taps send themselves.
+const PORTAL_LINK = `${SITE_URL.replace(/\/$/, '')}/portal`;
+const INVITE = `Here’s the FX4 team portal: ${PORTAL_LINK} Open it, tap “Sign in or ask to join”, then “Ask to join”. You’ll get a text code. No password.`;
+
+function ShareLink() {
+  const [copied, setCopied] = useState<'yes' | 'no' | ''>('');
+  return (
+    <div className="pt-share">
+      <p className="mono pt-share-link">{PORTAL_LINK.replace(/^https?:\/\//, '')}</p>
+      <div className="pt-row2">
+        <button
+          className="pt-btn line"
+          type="button"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(INVITE);
+              setCopied('yes');
+            } catch {
+              setCopied('no');
+            }
+          }}
+        >
+          {copied === 'yes' ? 'Copied' : 'Copy the message'}
+        </button>
+        <a className="pt-btn line" href={`sms:?&body=${encodeURIComponent(INVITE)}`}>
+          Text it
+        </a>
+      </div>
+      {copied === 'no' && <p className="pt-fine">Couldn’t copy here. Press and hold the link above to copy it.</p>}
+    </div>
+  );
+}
+
+// Day one on the office side: what to do first, in order. Each line ticks itself off from what's in
+// the portal (the tour line from this browser). It folds away when it's all done or Daniel hides it.
+const SETUP_HIDDEN = 'fx4-portal-setup-hidden-v1';
+function Setup() {
+  const s = usePortal();
+  const m = useMeta();
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem(SETUP_HIDDEN) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const drivers = s.people.filter((p) => p.role === 'driver' && !p.sample);
+  const okd = drivers.filter((p) => !p.pending && p.active !== false);
+  const joins = waitingOf(s).length;
+  const steps = [
+    {
+      id: 'tour',
+      done: tourTaken('office'),
+      title: 'Take the 3-minute tour',
+      text: 'A practice copy with made-up drivers. Nothing you tap is real.',
+      action: <TourButton who="office" label="Start the tour" className="pt-btn line" plain />,
+    },
+    {
+      id: 'crash',
+      done: !!s.answers?.['guide.accident'],
+      title: 'Answer the crash question',
+      text: 'What drivers should say at a crash scene. Until you answer, they see “ask David”.',
+      action: (
+        <Link className="pt-btn line" to="/portal/office/questions">
+          Answer it
+        </Link>
+      ),
+    },
+    {
+      id: 'link',
+      done: drivers.length > 0,
+      title: 'Send drivers the link',
+      text: 'They open it, ask to join and show up on your Team list.',
+      action: <ShareLink />,
+    },
+    {
+      id: 'ok',
+      done: okd.length > 0 && joins === 0,
+      title: 'OK drivers as they ask to join',
+      text: joins ? `${joins === 1 ? '1 driver is' : `${joins} drivers are`} waiting now.` : 'Each one checked their number with a text code first.',
+      action: (
+        <Link className={joins ? 'pt-btn red' : 'pt-btn line'} to="/portal/office/team">
+          Team list
+        </Link>
+      ),
+    },
+    {
+      id: 'rules',
+      done: s.rules.length > 0,
+      title: 'Start the rules',
+      text: 'Begin from the standard handbook once FX4’s lawyer has read it.',
+      action: (
+        <Link className="pt-btn line" to="/portal/office/sign-offs">
+          Rules and sign-offs
+        </Link>
+      ),
+    },
+    {
+      id: 'units',
+      done: s.units.some((u) => !u.sample),
+      title: 'Add trucks and print stickers (optional)',
+      text: 'Drivers can also add them as they go.',
+      action: (
+        <Link className="pt-btn line" to="/portal/office/units">
+          Trucks and trailers
+        </Link>
+      ),
+    },
+  ];
+  const done = steps.filter((x) => x.done).length;
+  if (m.practice || hidden || done === steps.length) return null;
+  const hide = () => {
+    setHidden(true);
+    try {
+      localStorage.setItem(SETUP_HIDDEN, '1');
+    } catch {
+      /* private browsing: it comes back next time */
+    }
+  };
+  const next = steps.find((x) => !x.done)?.id;
+  return (
+    <section className="pt-card pt-setup" aria-labelledby="pt-setup-h">
+      <div className="pt-setup-hd">
+        <h2 id="pt-setup-h">Getting set up</h2>
+        <span className="mono">
+          {done} of {steps.length} done
+        </span>
+      </div>
+      <ol className="pt-setup-list">
+        {steps.map((x, i) => (
+          <li key={x.id} className={x.done ? 'pt-setup-done' : x.id === next ? 'pt-setup-next' : undefined}>
+            <span className="pt-start-n" aria-hidden="true">
+              {x.done ? <Icon name="check" size={18} /> : i + 1}
+            </span>
+            <div>
+              <b>
+                {x.title}
+                {x.done && <span className="sr"> (done)</span>}
+              </b>
+              {!x.done && (
+                <>
+                  <p className="pt-fine">{x.text}</p>
+                  {x.action}
+                </>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <button className="pt-linkbtn" type="button" onClick={hide}>
+        Hide this list
+      </button>
+    </section>
+  );
+}
+
 export function AdminHome() {
   const s = usePortal();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [posted, setPosted] = useState(false);
   const open = s.reports.filter((r) => r.status !== 'Fixed');
-  const urgent = open.filter((r) => r.urgent && r.status === 'Open').length;
+  const urgentOpen = open.filter((r) => r.urgent && r.status === 'Open');
+  const crashes = open.filter((r) => r.crash && !r.urgent);
   const m = useMeta();
   const shop = s.units.filter((u) => unitStatus(s, u) === 'In the shop').length;
   const waiting = driversOf(s).filter((d) => toSign(s, d.id).length > 0);
@@ -144,6 +303,10 @@ export function AdminHome() {
   const joins = waitingOf(s);
   const newUnits = s.units.filter((u) => u.checked === false && u.active !== false);
   const asks = askCounts(s.answers);
+  // The most pressing first: urgent reports and crashes, then people and units waiting on the office.
+  const flagged = [...urgentOpen, ...crashes].sort((a, b) => b.at - a.at);
+  const shown = flagged.slice(0, 3);
+  const anyStats = open.length + shop + waiting.length + s.posts.length > 0;
   return (
     <Page title="Office" kicker={m.session.kind === 'office' ? `Signed in as ${m.session.email}` : 'Daniel and David'} wide>
       {m.mode === 'live' && !m.ready.mail && (
@@ -151,9 +314,33 @@ export function AdminHome() {
           Email alerts for urgent reports, crashes and join requests aren’t switched on yet. Check this page for new ones.
         </p>
       )}
-      <TourButton who="office" label="New to the office side? Show me how" sub="A 3-minute practice run with made-up drivers. Nothing you tap is real." />
-      {(joins.length > 0 || newUnits.length > 0) && (
+      {(flagged.length > 0 || joins.length > 0 || newUnits.length > 0) && (
         <div className="pt-alerts">
+          {shown.map((r) => (
+            <Link key={r.id} className="pt-alert red" to={r.crash ? '/portal/office/records' : '/portal/office/maintenance'}>
+              <Icon name={r.crash ? 'alert' : 'wrench'} />
+              <span>
+                <b>
+                  {r.urgent ? 'Urgent: ' : ''}
+                  {unitOf(s, r.unit)?.label ?? r.unit} · {r.kind}
+                </b>
+                <small>
+                  {nameOf(s, r.by)} · {when(r.at)} · {r.text.length > 60 ? `${r.text.slice(0, 60)}…` : r.text}
+                </small>
+              </span>
+              <Icon name="chevron" size={20} />
+            </Link>
+          ))}
+          {flagged.length > shown.length && (
+            <Link className="pt-alert red" to="/portal/office/maintenance">
+              <Icon name="alert" />
+              <span>
+                <b>{flagged.length - shown.length} more urgent or crash reports</b>
+                <small>On the Problems list</small>
+              </span>
+              <Icon name="chevron" size={20} />
+            </Link>
+          )}
           {joins.length > 0 && (
             <Link className="pt-alert red" to="/portal/office/team">
               <Icon name="users" />
@@ -176,67 +363,70 @@ export function AdminHome() {
           )}
         </div>
       )}
-      <div className="pt-stats">
-        <Link to="/portal/office/maintenance" className={urgent ? 'pt-stat red' : 'pt-stat'}>
-          <b>{open.length}</b>
-          <span>Open problems{urgent ? ` · ${urgent} urgent` : ''}</span>
-        </Link>
-        <Link to="/portal/office/maintenance" className="pt-stat">
-          <b>{shop}</b>
-          <span>{shop === 1 ? 'Unit in the shop' : 'Units in the shop'}</span>
-        </Link>
-        <Link to="/portal/office/sign-offs" className={waiting.length ? 'pt-stat red' : 'pt-stat'}>
-          <b>{waiting.length}</b>
-          <span>{waiting.length === 1 ? 'Driver hasn’t signed' : 'Drivers haven’t signed'}</span>
-        </Link>
-        <Link to="/portal/news" className="pt-stat">
-          <b>{s.posts.length}</b>
-          <span>{s.posts.length === 1 ? 'Announcement' : 'Announcements'}</span>
-        </Link>
-      </div>
+      <Setup />
+      {anyStats && (
+        <div className="pt-stats">
+          <Link to="/portal/office/maintenance" className={urgentOpen.length ? 'pt-stat red' : 'pt-stat'}>
+            <b>{open.length}</b>
+            <span>Open problems{urgentOpen.length ? ` · ${urgentOpen.length} urgent` : ''}</span>
+          </Link>
+          <Link to="/portal/office/maintenance" className="pt-stat">
+            <b>{shop}</b>
+            <span>{shop === 1 ? 'Unit in the shop' : 'Units in the shop'}</span>
+          </Link>
+          <Link to="/portal/office/sign-offs" className={waiting.length ? 'pt-stat red' : 'pt-stat'}>
+            <b>{waiting.length}</b>
+            <span>{waiting.length === 1 ? 'Driver hasn’t signed' : 'Drivers haven’t signed'}</span>
+          </Link>
+          <a href="#pt-post" className="pt-stat">
+            <b>{s.posts.length}</b>
+            <span>{s.posts.length === 1 ? 'Announcement' : 'Announcements'}</span>
+          </a>
+        </div>
+      )}
 
       <div className="pt-adminlinks">
+        <Link className="pt-tile" to="/portal/office/maintenance">
+          <Icon name="wrench" size={28} />
+          <b>Problems{open.length ? ` · ${open.length} open` : ''}</b>
+          <small>Every problem report, with photos, time and who sent it</small>
+        </Link>
         <Link className="pt-tile" to="/portal/office/team">
           <Icon name="users" size={28} />
           <b>Team list</b>
-          <small>Whose numbers show, and the checklist for when a driver leaves</small>
+          <small>OK new drivers, whose numbers show, and the checklist for when one leaves</small>
         </Link>
         <Link className="pt-tile" to="/portal/office/units">
           <Icon name="truck" size={28} />
           <b>Trucks and trailers</b>
-          <small>Add a unit, its lock (never the code), guides and specs</small>
+          <small>Check the ones drivers add, the lock (never the code), guides and specs</small>
         </Link>
         <Link className="pt-tile" to="/portal/office/sign-offs">
           <Icon name="shield" size={28} />
-          <b>Handbook and sign-offs</b>
+          <b>Rules and sign-offs</b>
           <small>{s.rules.length ? 'Change a rule, and who signed which version, and when' : 'Start from the standard handbook, then see who signed'}</small>
         </Link>
-        <Link className="pt-tile" to="/portal/office/maintenance">
-          <Icon name="board" size={28} />
-          <b>Maintenance board</b>
-          <small>Every problem report, with photos, time and who sent it</small>
-        </Link>
-        <Link className="pt-tile" to="/portal/office/stickers">
-          <Icon name="qr" size={28} />
-          <b>QR stickers</b>
-          <small>Print one for every trailer and truck</small>
+        <Link className="pt-tile" to="/portal/office/questions">
+          <Icon name="question" size={28} />
+          <b>
+            Questions for Daniel · {asks.confirm} to confirm{asks.open ? ` · ${asks.open} open` : ''}
+          </b>
+          <small>Keep or change each standard answer, a few at a time</small>
         </Link>
         <Link className="pt-tile" to="/portal/office/records">
           <Icon name="clipboard" size={28} />
           <b>Crashes and inspections{dueSignoffs(s) ? ` · ${dueSignoffs(s)} to sign off` : ''}</b>
           <small>The accident register and the 15-day sign-off for roadside inspections</small>
         </Link>
-        <Link className="pt-tile" to="/portal/office/questions">
-          <Icon name="question" size={28} />
-          <b>
-            Questions for Daniel · {asks.confirm} to confirm · {asks.open} open
-          </b>
-          <small>Keep or change each standard answer, from your phone, a few at a time</small>
+        <Link className="pt-tile" to="/portal/office/stickers">
+          <Icon name="qr" size={28} />
+          <b>QR stickers</b>
+          <small>Print one for every trailer and truck</small>
         </Link>
       </div>
 
       <div className="pt-grid2">
-        <form className="pt-card pt-form" onSubmit={post}>
+        <form className="pt-card pt-form" id="pt-post" onSubmit={post}>
           <h2>Post an announcement</h2>
           <label htmlFor="pt-nt">Headline</label>
           <input id="pt-nt" value={title} onChange={(e) => { setTitle(e.target.value); setPosted(false); }} />
@@ -246,6 +436,18 @@ export function AdminHome() {
             Post to the team
           </button>
           <p className="pt-fine" aria-live="polite">{posted ? 'Posted. It shows as new on every home screen.' : 'Shows as new on every home screen.'}</p>
+          {s.posts.length > 0 && (
+            <>
+              <h3 className="pt-recent-h">Posted</h3>
+              <ul className="pt-plain pt-recent">
+                {s.posts.slice(0, 3).map((p) => (
+                  <li key={p.id}>
+                    <b>{p.title}</b> <small>{whenDay(p.at)}</small>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </form>
         {notHelpful.length > 0 && (
           <section className="pt-card">
@@ -645,7 +847,7 @@ function PersonForm({ person, onDone }: { person?: Person; onDone: () => void })
       {person && (
         <label className="pt-check">
           <input type="checkbox" checked={!f.active} onChange={(e) => setF({ ...f, active: !e.target.checked })} />
-          Left FX4: take them off the sign-in list and switch off their phones (their records stay)
+          Left FX4: take them off the sign-in list and sign out their phones (their records stay)
         </label>
       )}
       {person?.phone && f.phone !== person.phone && <p className="pt-fine">A new number switches off the phones signed in under the old one.</p>}
@@ -670,13 +872,18 @@ export function People() {
   const s = usePortal();
   const demo = useDemo();
   const [editing, setEditing] = useState<string | null>(null);
+  const [leavers, setLeavers] = useState<string[]>([]);
   const phones = (pid: string) => (s.devices ?? []).filter((d) => d.person === pid);
   return (
     <Page title="Team list" back={{ to: '/portal/office', label: 'Office' }} wide>
-      <p className="pt-lede">
-        Drivers sign in once per phone with a code texted to the number here. New drivers can ask to join from the sign-in screen; OK them below. The portal still holds nothing a driver
-        could misuse: no lock codes, load values, customer addresses or pay. When someone leaves, switch off their phone, change the lock codes and work through the checklist.
-      </p>
+      <p className="pt-lede">Drivers sign in on their own phones with a texted code. When someone asks to join, OK them here.</p>
+      {s.people.filter((p) => p.role === 'driver' && !p.sample).length === 0 && (
+        <section className="pt-card" aria-labelledby="pt-nodrivers">
+          <h2 id="pt-nodrivers">No drivers yet</h2>
+          <p className="pt-fine">Text your drivers this link. They tap Ask to join, and they show up here for your OK.</p>
+          <ShareLink />
+        </section>
+      )}
       {waitingOf(s).length > 0 && (
         <section className="pt-card pt-waiting" aria-labelledby="pt-wait-h">
           <h2 id="pt-wait-h">Asking to join · {waitingOf(s).length}</h2>
@@ -751,7 +958,7 @@ export function People() {
                       <span>{on.length === 0 ? 'Not signed in on any phone' : on.length === 1 ? `Signed in on 1 phone since ${whenDay(on[0].at)}` : `Signed in on ${on.length} phones`}</span>
                       {on.length > 0 && (
                         <button className="pt-mini" type="button" onClick={() => void actions.phoneOff(p.id)}>
-                          <Icon name="power" size={16} /> Switch off
+                          <Icon name="power" size={16} /> Sign out their phone
                         </button>
                       )}
                     </p>
@@ -759,8 +966,13 @@ export function People() {
                 </>
               )}
 
-              {p.role === 'driver' && editing !== p.id && !p.declined && (
-                <details className="pt-leaving">
+              {p.role === 'driver' && editing !== p.id && !p.declined && !gone && done === 0 && !leavers.includes(p.id) && (
+                <button className="pt-linkbtn" type="button" onClick={() => setLeavers([...leavers, p.id])}>
+                  They left FX4: open the checklist
+                </button>
+              )}
+              {p.role === 'driver' && editing !== p.id && !p.declined && (gone || done > 0 || leavers.includes(p.id)) && (
+                <details className="pt-leaving" open={!gone && done < LEAVING.length}>
                   <summary>
                     When a driver leaves · {done} of {LEAVING.length} done
                   </summary>
@@ -784,6 +996,7 @@ export function People() {
           );
         })}
       </ul>
+      <p className="pt-fine">The portal holds nothing a driver could misuse: no lock codes, load values, customer addresses or pay. When someone leaves, sign out their phone and change the lock codes.</p>
     </Page>
   );
 }
@@ -906,6 +1119,7 @@ export function UnitsAdmin() {
   return (
     <Page title="Trucks and trailers" back={{ to: '/portal/office', label: 'Office' }} wide>
       <p className="pt-lede">Each unit gets a page drivers open from its QR sticker: the lock (never the code), its guides, open problems and specs.</p>
+      {s.units.length === 0 && <p className="pt-fine">No trucks or trailers yet. Drivers add them as they go, or add them here.</p>}
       {editing === 'new' ? (
         <section className="pt-card">
           <h2>Add a unit</h2>
@@ -962,7 +1176,7 @@ export function Signoffs() {
   const signers = s.people.filter((p) => p.role !== 'owner' && p.active !== false && !p.pending);
   const [adding, setAdding] = useState(false);
   return (
-    <Page title="Handbook and sign-offs" back={{ to: '/portal/office', label: 'Office' }} wide>
+    <Page title="Rules and sign-offs" back={{ to: '/portal/office', label: 'Office' }} wide>
       <p className="pt-lede">Every signature keeps who signed, the exact version and the time. Change a rule and everyone signs again.</p>
       {!demo && (
         <div className="pt-row2 pt-exports">
@@ -1185,7 +1399,7 @@ function RuleEditor({ rule, start, onDone }: { rule?: string; start?: { id: stri
   );
 }
 
-/* ---------- Maintenance board ---------- */
+/* ---------- Problems board ---------- */
 
 const FILTERS = ['Not fixed', ...REPORT_STATUSES, 'All'] as const;
 
@@ -1193,9 +1407,12 @@ export function Maintenance() {
   const s = usePortal();
   const demo = useDemo();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('Not fixed');
-  const list = s.reports.filter((r) => (filter === 'All' ? true : filter === 'Not fixed' ? r.status !== 'Fixed' : r.status === filter));
+  // Urgent reports still open come first, then everything else, newest first.
+  const list = s.reports
+    .filter((r) => (filter === 'All' ? true : filter === 'Not fixed' ? r.status !== 'Fixed' : r.status === filter))
+    .sort((a, b) => Number(b.urgent && b.status === 'Open') - Number(a.urgent && a.status === 'Open') || b.at - a.at);
   return (
-    <Page title="Maintenance board" back={{ to: '/portal/office', label: 'Office' }} wide>
+    <Page title="Problems" back={{ to: '/portal/office', label: 'Office' }} wide>
       <ul className="pt-unitgrid">
         {s.units
           .filter((u) => u.active !== false)
@@ -1221,14 +1438,7 @@ export function Maintenance() {
           })}
       </ul>
 
-      <h2 className="pt-h2">Problem reports</h2>
-      {!demo && (
-        <div className="pt-row2 pt-exports">
-          <a className="pt-btn line" href={exportUrl('reports')} download>
-            <Icon name="file" /> Every report (CSV)
-          </a>
-        </div>
-      )}
+      <h2 className="pt-h2">Reports</h2>
       <div className="pt-filter" role="group" aria-label="Show reports">
         {FILTERS.map((f) => (
           <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>
@@ -1237,7 +1447,7 @@ export function Maintenance() {
         ))}
       </div>
       {list.length === 0 ? (
-        <p className="pt-fine">No reports here.</p>
+        <p className="pt-fine">{s.reports.length ? 'No reports here.' : 'No problems reported yet. Drivers send them from their phones, and they show up here right away.'}</p>
       ) : (
         <ul className="pt-reportcards">
           {list.map((r) => {
@@ -1274,13 +1484,22 @@ export function Maintenance() {
                     ))}
                   </select>
                 </label>
-                <p className="pt-fine">
-                  Keep at least until {whenDay(keep.at)}: {keep.why}. Nothing here can be deleted.
-                </p>
+                <p className="pt-fine pt-keep-line">Keep until {whenDay(keep.at)}</p>
               </li>
             );
           })}
         </ul>
+      )}
+      <p className="pt-fine">
+        How long FX4 keeps each report, at least: crashes 3 years (49 CFR 390.15), roadside inspections 12 months (396.9(d)), everything else 3 months, like a daily inspection report
+        (396.11). Nothing here can be deleted.
+      </p>
+      {!demo && (
+        <div className="pt-row2 pt-exports">
+          <a className="pt-btn line" href={exportUrl('reports')} download>
+            <Icon name="file" /> Every report (CSV)
+          </a>
+        </div>
       )}
     </Page>
   );
