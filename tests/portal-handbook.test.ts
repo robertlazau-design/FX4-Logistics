@@ -87,6 +87,25 @@ describe('when a text code fails', () => {
     expect(((await r.json()) as { error: string }).error).toMatch(/doesn’t look right/);
   });
 
+  it('doesn’t count a refused text toward the 3-codes limit', async () => {
+    const done = quiet();
+    const handle = await portalWith(new SmsError(403, 21608));
+    const codes: number[] = [];
+    for (let i = 0; i < 5; i++) codes.push((await join(handle)).status);
+    done();
+    expect(codes).toEqual([502, 502, 502, 502, 502]);
+  });
+
+  it('still stops one network after 20 tries an hour, sent or not', async () => {
+    const done = quiet();
+    const handle = await portalWith(new SmsError(403, 21608));
+    const codes: number[] = [];
+    for (let i = 0; i < 21; i++) codes.push((await join(handle)).status);
+    done();
+    expect(codes.slice(0, 20).every((c) => c === 502)).toBe(true);
+    expect(codes[20]).toBe(429);
+  });
+
   it('logs Twilio’s status and code, never the number, and asks to try again', async () => {
     errors.length = 0;
     const done = quiet();

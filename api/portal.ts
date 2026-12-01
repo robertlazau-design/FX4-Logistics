@@ -284,7 +284,12 @@ async function limit(d: Deps, kind: string, k: string, max: number, windowMs: nu
   const r = await d.db.q(`SELECT count(*)::int AS n FROM attempts WHERE kind = $1 AND key = $2 AND at > $3`, [kind, k, d.now() - windowMs]);
   if (r[0].n >= max) fail(429, message);
 }
-const attempt = (d: Deps, kind: string, k: string) => d.db.q(`INSERT INTO attempts (kind, key, at) VALUES ($1, $2, $3)`, [kind, k, d.now()]);
+const attempt = async (d: Deps, kind: string, k: string) => (await d.db.q(`INSERT INTO attempts (kind, key, at) VALUES ($1, $2, $3) RETURNING id`, [kind, k, d.now()]))[0]?.id;
+// A text Twilio refused never reached the phone, so it doesn't count toward the 3-codes limit for
+// that name or number (it still counts toward the per-network one, which stops anyone hammering it).
+const unAttempt = async (d: Deps, attemptId: unknown) => {
+  if (attemptId != null) await d.db.q(`DELETE FROM attempts WHERE id = $1`, [attemptId]);
+};
 const ipOf = (req: Request) => (req.headers.get('x-forwarded-for') ?? req.headers.get('x-real-ip') ?? 'unknown').split(',')[0].trim();
 
 /* ---------- Turning rows into what the screens use ---------- */
@@ -458,11 +463,12 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     await limit(d, 'send', p.id, 3, 15 * MIN, 'That’s 3 codes in 15 minutes. Wait a bit, or call the office.');
     await limit(d, 'send', p.id, 10, DAY, 'Too many codes today for that name. Call the office.');
     await limit(d, 'send-ip', ipOf(req), 20, HOUR, 'Too many codes from here. Try again in an hour, or call the office.');
-    await attempt(d, 'send', p.id);
+    const tried = await attempt(d, 'send', p.id);
     await attempt(d, 'send-ip', ipOf(req));
     try {
       await d.sms!.send(p.phone);
     } catch (e) {
+      await unAttempt(d, tried);
       textFailed(e, 'send');
     }
     return json({ ok: true, last2: String(p.phone).slice(-2) });
@@ -522,11 +528,12 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
       const w = await d.db.q(`SELECT count(*)::int AS n FROM people WHERE pending AND active`);
       if (w[0].n >= MAX_WAITING) fail(429, 'Too many people are waiting for the office right now. Call the office.');
     }
-    await attempt(d, 'send', phone);
+    const tried = await attempt(d, 'send', phone);
     await attempt(d, 'send-ip', ipOf(req));
     try {
       await d.sms!.send(phone);
     } catch (e) {
+      await unAttempt(d, tried);
       textFailed(e, 'send');
     }
     return json({ ok: true, last2: phone.slice(-2) });
