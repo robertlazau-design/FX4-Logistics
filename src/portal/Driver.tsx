@@ -17,6 +17,7 @@ import {
   isListed,
   nameOf,
   personOf,
+  photoUrl,
   toSign,
   unitOf,
   unseenPosts,
@@ -869,6 +870,16 @@ export function UnitPage() {
                 <small>
                   {nameOf(s, r.by)} · {when(r.at)}
                 </small>
+                {/* Photos come only to the office and the driver who took them (the server decides). */}
+                {r.photoIds && r.photoIds.length > 0 && (
+                  <div className="pt-thumbs">
+                    {r.photoIds.map((pid, i) => (
+                      <a key={pid} href={photoUrl(pid)} target="_blank" rel="noreferrer">
+                        <img src={photoUrl(pid)} alt={`Photo ${i + 1} of ${r.photoIds!.length}: ${r.kind.toLowerCase()} on ${unit.label}`} loading="lazy" />
+                      </a>
+                    ))}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
