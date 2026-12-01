@@ -625,7 +625,7 @@ export function Records() {
 // Every spot only FX4 can answer (collected in answers.tsx from the guides, the first-week page
 // and the office's own list). Daniel keeps the standard answer, writes FX4's own, or goes back
 // to the standard one; drivers see FX4's answer as soon as it's saved.
-function AskItem({ ask }: { ask: Ask }) {
+function AskItem({ ask, onSaved }: { ask: Ask; onSaved?: () => void }) {
   const s = usePortal();
   const a = s.answers?.[ask.key];
   const [editing, setEditing] = useState(false);
@@ -646,6 +646,7 @@ function AskItem({ ask }: { ask: Ask }) {
     if (!r.ok) return setErr(r.error);
     setErr('');
     setEditing(false);
+    if (mode !== 'reset') onSaved?.();
   };
   return (
     <li className="pt-ask">
@@ -738,49 +739,158 @@ function AskList({ items }: { items: Ask[] }) {
   );
 }
 
+type QItem = { ask: Ask; where: string; to?: string };
+
+// Every question the office can answer here (not the "do it on that page" ones), the ones drivers
+// act on after a crash first, then in the order a new driver meets them.
+function questionItems(): QItem[] {
+  const items: QItem[] = [
+    ...startAsks().map((ask) => ({ ask, where: 'New here? Start here', to: '/portal/start' })),
+    ...guideAsks().flatMap(({ guide, items }) => items.map((ask) => ({ ask, where: `the ${guide.title} guide`, to: `/portal/guides/${guide.slug}` }))),
+    ...OTHER_ASKS.flatMap((g) => g.items.map((ask) => ({ ask, where: g.group }))),
+  ].filter((x) => !x.ask.where);
+  return [...items.filter((x) => x.ask.hold), ...items.filter((x) => !x.ask.hold)];
+}
+
+// One question at a time: Keep it or Change it saves and the next one comes up; Skip for now
+// passes it by for this visit.
+function OneAtATime({ todo, total, onAll }: { todo: QItem[]; total: number; onAll: () => void }) {
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [note, setNote] = useState('');
+  const head = useRef<HTMLHeadingElement>(null);
+  const shown = useRef<string | undefined>(undefined);
+  const left = todo.filter((x) => !skipped.includes(x.ask.key));
+  const cur = left[0];
+  const done = total - todo.length;
+  // When the question changes (saved or skipped), its buttons are gone: put the keyboard on the next one.
+  useEffect(() => {
+    if (shown.current !== undefined && shown.current !== (cur?.ask.key ?? '')) head.current?.focus();
+    shown.current = cur?.ask.key ?? '';
+  }, [cur?.ask.key]);
+  const next = (saved: boolean) => setNote(saved ? 'Saved. Drivers see it now.' : '');
+  return (
+    <section className="pt-card pt-one" aria-labelledby="pt-one-h">
+      <div className="pt-setup-hd">
+        <h2 id="pt-one-h" ref={head} tabIndex={-1}>
+          {cur ? (cur.ask.hold ? 'Answer this one first' : 'Next question') : skipped.length ? `${skipped.length} skipped for now` : 'All answered'}
+        </h2>
+        <span className="mono">
+          {done} of {total} done
+        </span>
+      </div>
+      <div className="pt-qprog" aria-hidden="true">
+        <span style={{ width: `${Math.round((done / Math.max(total, 1)) * 100)}%` }} />
+      </div>
+      <p className="pt-saved" role="status">
+        {note}
+      </p>
+      {cur ? (
+        <>
+          <p className="pt-fine pt-one-where">
+            {cur.to ? (
+              <>
+                Drivers see it on <Link to={cur.to}>{cur.where}</Link>.
+              </>
+            ) : (
+              <>About {cur.where.toLowerCase()}.</>
+            )}
+          </p>
+          <ul className="pt-plain pt-asks">
+            <AskItem key={cur.ask.key} ask={cur.ask} onSaved={() => next(true)} />
+          </ul>
+          <button
+            className="pt-linkbtn"
+            type="button"
+            onClick={() => {
+              setSkipped([...skipped, cur.ask.key]);
+              next(false);
+            }}
+          >
+            Skip for now
+          </button>
+        </>
+      ) : skipped.length ? (
+        <>
+          <p>They’ll wait. Nothing here holds up the portal.</p>
+          <button
+            className="pt-btn red"
+            type="button"
+            onClick={() => {
+              setSkipped([]);
+              next(false);
+            }}
+          >
+            Go back to them
+          </button>
+        </>
+      ) : (
+        <p>Drivers see FX4’s answers now. You can change any of them any time.</p>
+      )}
+      <button className="pt-linkbtn pt-one-all" type="button" onClick={onAll}>
+        See all {total} questions at once
+      </button>
+    </section>
+  );
+}
+
 export function Questions() {
   const s = usePortal();
   const c = askCounts(s.answers);
-  const first = [...startAsks(), ...guideAsks().flatMap((x) => x.items)].filter((a) => a.hold && !s.answers?.[a.key]);
+  const items = questionItems();
+  const todo = items.filter((x) => !s.answers?.[x.ask.key]);
+  const [all, setAll] = useState(() => todo.length === 0);
+  const first = items.filter((x) => x.ask.hold && !s.answers?.[x.ask.key]).map((x) => x.ask);
   return (
     <Page title="Questions for Daniel" back={{ to: '/portal/office', label: 'Office' }} kicker={`${c.confirm} to confirm · ${c.open} open · ${c.answered} answered`} wide>
       <p className="pt-lede">
-        Every spot in the portal only FX4 can answer. Most show the industry-standard answer, marked “Standard, to confirm”: tap Keep it, or change it to FX4’s own words. Drivers see
-        your answer right away. Do a few at a time; nothing here holds up the portal.
+        Spots in the portal only FX4 can answer. Most already show the usual answer: keep it, or change it to FX4’s own words. Drivers see your answer right away. Do a few at a time.
       </p>
-      {first.length > 0 && (
-        <section className="pt-card pt-first">
-          <h2>Answer these first</h2>
-          <p className="pt-fine">Drivers need this after a crash, so until you answer, they see “ask David”.</p>
-          <AskList items={first} />
-        </section>
+      {!all ? (
+        <OneAtATime todo={todo} total={items.length} onAll={() => setAll(true)} />
+      ) : (
+        <>
+          {todo.length > 0 && (
+            <div className="pt-row2 pt-exports">
+              <button className="pt-btn red" type="button" onClick={() => setAll(false)}>
+                One at a time · {todo.length} left
+              </button>
+            </div>
+          )}
+          {first.length > 0 && (
+            <section className="pt-card pt-first">
+              <h2>Answer these first</h2>
+              <p className="pt-fine">Drivers need this after a crash, so until you answer, they see “ask David”.</p>
+              <AskList items={first} />
+            </section>
+          )}
+          <div className="pt-grid2">
+            <section className="pt-card">
+              <h2>A new driver’s first week</h2>
+              <AskList items={startAsks()} />
+              <p className="pt-fine">
+                Shows on <Link to="/portal/start">New here? Start here</Link>.
+              </p>
+            </section>
+            {OTHER_ASKS.map((q) => (
+              <section className="pt-card" key={q.group}>
+                <h2>{q.group}</h2>
+                <AskList items={q.items} />
+              </section>
+            ))}
+          </div>
+          <h2 className="pt-h2">Guides</h2>
+          <div className="pt-grid2">
+            {guideAsks().map(({ guide, items }) => (
+              <section className="pt-card" key={guide.slug}>
+                <h3>
+                  <Link to={`/portal/guides/${guide.slug}`}>{guide.title}</Link>
+                </h3>
+                <AskList items={items} />
+              </section>
+            ))}
+          </div>
+        </>
       )}
-      <div className="pt-grid2">
-        <section className="pt-card">
-          <h2>A new driver’s first week</h2>
-          <AskList items={startAsks()} />
-          <p className="pt-fine">
-            Shows on <Link to="/portal/start">New here? Start here</Link>.
-          </p>
-        </section>
-        {OTHER_ASKS.map((q) => (
-          <section className="pt-card" key={q.group}>
-            <h2>{q.group}</h2>
-            <AskList items={q.items} />
-          </section>
-        ))}
-      </div>
-      <h2 className="pt-h2">Guides</h2>
-      <div className="pt-grid2">
-        {guideAsks().map(({ guide, items }) => (
-          <section className="pt-card" key={guide.slug}>
-            <h3>
-              <Link to={`/portal/guides/${guide.slug}`}>{guide.title}</Link>
-            </h3>
-            <AskList items={items} />
-          </section>
-        ))}
-      </div>
     </Page>
   );
 }
