@@ -371,6 +371,26 @@ describe('asking to join', () => {
     expect((await state(await office())).state.people).toEqual([]);
   });
 
+  it('caps how many join texts go out in total, from any network', async () => {
+    const from = (i: number) => ({ 'x-fx4-portal': '1', 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${i}` });
+    const phone = (i: number) => `(503) 555-${String(1000 + i)}`;
+    for (let i = 0; i < 30; i++) expect((await post('join-send', { name: 'Ray', phone: phone(i) }, '', from(i))).status).toBe(200);
+    const r = await post('join-send', { name: 'Ray', phone: phone(30) }, '', from(30));
+    expect(r.status).toBe(429);
+    expect(((await r.json()) as { error: string }).error).toMatch(/Lots of people/);
+    now += 61 * 60_000;
+    expect((await post('join-send', { name: 'Ray', phone: phone(31) }, '', from(31))).status).toBe(200);
+  });
+
+  it('keeps a name on one line, in the list and in the email', async () => {
+    const { cookie } = await join('Ray\r\nBcc: someone@example.com\tNew', '(503) 555-0198');
+    expect(cookie).toBeTruthy();
+    const ray = (await state(await office())).state.people[0];
+    expect(ray.name).toBe('Ray Bcc: someone@example.com New');
+    expect(mails[0].subject).not.toMatch(/[\r\n\t]/);
+    expect((await post('join-send', { name: '\n\n\n', phone: '(503) 555-0197' })).status).toBe(400);
+  });
+
   it('caps how many can wait at once', async () => {
     for (let i = 0; i < 25; i++) {
       const phone = `(503) 555-${String(1000 + i)}`;
