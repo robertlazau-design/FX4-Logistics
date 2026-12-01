@@ -133,6 +133,7 @@ export default function PortalApp() {
             <Routes>
               <Route path="/portal/office" element={<AdminHome />} />
               <Route path="/portal/office/team" element={<People />} />
+              <Route path="/portal/office/log" element={<Report forOffice />} />
               <Route path="/portal/office/units" element={<UnitsAdmin />} />
               <Route path="/portal/office/sign-offs" element={<Signoffs />} />
               <Route path="/portal/office/maintenance" element={<Maintenance />} />

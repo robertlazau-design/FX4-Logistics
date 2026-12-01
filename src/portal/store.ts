@@ -318,7 +318,7 @@ export function useMeta(): Meta {
 const uid = () => Math.random().toString(36).slice(2, 9);
 export const viewer = (s: State) => (meta.session.kind === 'office' ? `office:${meta.session.email}` : (s.me ?? PHONE));
 
-export type NewReport = Omit<Report, 'id' | 'at' | 'status' | 'photos' | 'by'>;
+export type NewReport = Omit<Report, 'id' | 'at' | 'status' | 'photos' | 'by' | 'phoned' | 'loggedBy'> & { by?: string };
 export type PersonInput = { id?: string; name: string; role: Person['role']; title: string; phone: string; listed: boolean; active: boolean };
 export type UnitInput = Omit<Unit, 'kindLabel' | 'sample'> & { isNew?: boolean };
 
@@ -379,10 +379,12 @@ export const actions = {
 
   // Saves the report, then sends its photos one by one. Live, nothing shows as saved until the
   // server has it.
+  // `r.by` is set when the office types up a problem someone phoned in.
   async report(r: NewReport, files: File[] = []): Promise<Result & { photosFailed?: number }> {
-    const by = state.me ?? '';
+    const phoned = !!r.by;
+    const by = r.by ?? state.me ?? '';
     if (!isLive()) {
-      update((s) => ({ ...s, me: by, reports: [{ ...r, by, photos: files.length, id: uid(), at: Date.now(), status: 'Open' }, ...s.reports] }));
+      update((s) => ({ ...s, me: phoned ? s.me : by, reports: [{ ...r, by, photos: files.length, id: uid(), at: Date.now(), status: 'Open', ...(phoned ? { phoned } : {}) }, ...s.reports] }));
       return { ok: true };
     }
     const res = await call('report', r);

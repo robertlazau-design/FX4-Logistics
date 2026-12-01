@@ -30,7 +30,10 @@ export default function Privacy() {
             </li>
             <li>Which phones are signed in, and when, so the office can switch a phone off.</li>
             <li>Sign-offs on FX4’s rules: who signed which version, and when.</li>
-            <li>Problem, crash and roadside inspection reports, with their photos. Photos are private: only the office and the driver who sent them can open them.</li>
+            <li>
+              Problem, crash and roadside inspection reports, with their photos, including ones the office types up when a driver phones a problem in (marked as phoned in, with which office
+              account typed it). Photos are private: only the office and the driver who sent them can open them.
+            </li>
             <li>Announcements, and a log of every change, so the records can be checked.</li>
           </ul>
           <p>

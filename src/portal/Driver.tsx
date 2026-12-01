@@ -912,9 +912,15 @@ export function UnitPage() {
         })}
       </ul>
 
-      <Link className="pt-btn red block" to="/portal/report" state={{ unit: unit.id }}>
-        <Icon name="camera" /> Report a problem with {unit.label}
-      </Link>
+      {office ? (
+        <Link className="pt-btn red block" to="/portal/office/log" state={{ unit: unit.id }}>
+          <Icon name="phone" /> Log a phoned-in problem with {unit.label}
+        </Link>
+      ) : (
+        <Link className="pt-btn red block" to="/portal/report" state={{ unit: unit.id }}>
+          <Icon name="camera" /> Report a problem with {unit.label}
+        </Link>
+      )}
 
       {open.length > 0 && (
         <>
@@ -928,6 +934,7 @@ export function UnitPage() {
                 </p>
                 <small>
                   {nameOf(s, r.by)} · {when(r.at)}
+                  {r.phoned ? ' · phoned in' : ''}
                 </small>
                 {/* Photos come only to the office and the driver who took them (the server decides). */}
                 {r.photoIds && r.photoIds.length > 0 && (
@@ -965,16 +972,22 @@ export function UnitPage() {
 
 /* ---------- Report a problem ---------- */
 
-export function Report() {
+// `forOffice`: the office types up a problem a driver phoned in (/portal/office/log). It goes on
+// the record under that person's name, marked as phoned in.
+export function Report({ forOffice = false }: { forOffice?: boolean }) {
   const s = usePortal();
   const m = useMeta();
   const live = m.mode === 'live';
   const locked = useLocked();
   const location = useLocation();
-  const by = s.me ?? '';
+  const pre = (location.state ?? {}) as { unit?: string; kind?: ReportKind; by?: string };
+  const [caller, setCaller] = useState(pre.by ?? '');
+  const by = forOffice ? caller : (s.me ?? '');
+  const callers = s.people
+    .filter((p) => p.active !== false && !p.pending && !p.declined)
+    .sort((a, b) => Number(b.role === 'driver') - Number(a.role === 'driver') || a.name.localeCompare(b.name));
   const [busy, setBusy] = useState(false);
   const [photoNote, setPhotoNote] = useState('');
-  const pre = (location.state ?? {}) as { unit?: string; kind?: ReportKind };
   const [unit, setUnit] = useState(pre.unit ?? '');
   const [newId, setNewId] = useState('');
   const [newKind, setNewKind] = useState<UnitKind | ''>('');
@@ -1003,7 +1016,7 @@ export function Report() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (!by) return setErr(m.session.kind === 'pending' ? 'The office hasn’t OK’d you yet. Call David.' : 'Sign in first: tap Sign in at the top.');
+    if (!by) return setErr(forOffice ? 'Pick who called it in.' : m.session.kind === 'pending' ? 'The office hasn’t OK’d you yet. Call David.' : 'Sign in first: tap Sign in at the top.');
     if (!unit) return setErr('Pick the truck or trailer.');
     if (adding && !/^[A-Za-z0-9-]{1,12}$/.test(newId.trim())) return setErr('Type the number painted on the truck or trailer.');
     if (adding && !newKind) return setErr('Say what the new unit is: tractor, flatbed, step deck or dry van.');
@@ -1031,6 +1044,7 @@ export function Report() {
         urgent,
         crash: crash && towed ? { place: place.trim(), state: usState.trim().toUpperCase(), hurt: count(hurt), deaths: count(deaths), towed, hazmat, police: police.trim() } : undefined,
         roadside: roadside && result ? { place: place.trim(), state: usState.trim().toUpperCase(), result } : undefined,
+        ...(forOffice ? { by } : {}),
       },
       files,
     );
@@ -1040,6 +1054,45 @@ export function Report() {
     setPhotoNote(failed ? `${failed === files.length ? 'The photos' : `${failed} of the photos`} didn’t go through. Text them to David.` : '');
     setSentAt(Date.now());
   };
+
+  if (sentAt && forOffice)
+    return (
+      <Page title="Report saved" back={{ to: '/portal/office/maintenance', label: 'Problems' }}>
+        <div className="pt-card pt-done">
+          <Icon name="check" size={32} />
+          <p>
+            <b>{unitOf(s, unit)?.label}</b>: {kind.toLowerCase()} report saved for <b>{personOf(s, by)?.name}</b> at {when(sentAt)}, marked phoned in
+            {urgent ? ' and urgent' : ''}. It’s on Problems{crash ? ' and the accident record' : roadside ? ' and the inspection record, with its 15-day deadline' : ''}.
+          </p>
+        </div>
+        {photoNote && (
+          <p className="pt-err" role="alert">
+            {photoNote}
+          </p>
+        )}
+        <div className="pt-row2">
+          <button
+            className="pt-btn line"
+            type="button"
+            onClick={() => {
+              setSentAt(null);
+              setCaller('');
+              setText('');
+              setFiles([]);
+              setUrgent(false);
+            }}
+          >
+            Log another
+          </button>
+          <Link className="pt-btn line" to="/portal/office/maintenance">
+            Problems
+          </Link>
+        </div>
+        <p className="pt-fine">
+          {live ? (urgent || crash ? 'The usual alert email went out too.' : 'Drivers see it with the other open problems on that unit.') : m.practice ? 'Practice: nothing was sent.' : 'Demo: saved in this browser only.'}
+        </p>
+      </Page>
+    );
 
   if (sentAt)
     return (
@@ -1087,27 +1140,53 @@ export function Report() {
     );
 
   // Someone who can't send a report yet gets the way in, not a form they'd fill for nothing.
-  if (locked)
+  if (locked && !forOffice)
     return (
       <Page title="Report a problem" back={{ to: '/portal', label: 'Home' }}>
         <NeedSignIn what="the report form" />
         <CallDavid label="Can’t wait? Call David" block />
       </Page>
     );
-  if (live && m.session.kind === 'office')
+  if (live && m.session.kind === 'office' && !forOffice)
     return (
       <Page title="Report a problem" back={{ to: '/portal/office', label: 'Office' }}>
-        <p className="pt-lede">You’re signed in as the office. Drivers send reports from their own phones, and they land on your Problems list.</p>
-        <Link className="pt-btn block" to="/portal/office/maintenance">
+        <p className="pt-lede">You’re signed in as the office. Drivers send reports from their own phones, and they land on your Problems list. If a driver phones one in, type it up for them.</p>
+        <Link className="pt-btn red block" to="/portal/office/log" state={pre}>
+          Log a phoned-in problem
+        </Link>
+        <Link className="pt-btn line block" to="/portal/office/maintenance">
           Open Problems
         </Link>
       </Page>
     );
 
   return (
-    <Page title="Report a problem" back={{ to: '/portal', label: 'Home' }}>
+    <Page title={forOffice ? 'Log a phoned-in problem' : 'Report a problem'} back={forOffice ? { to: '/portal/office/maintenance', label: 'Problems' } : { to: '/portal', label: 'Home' }}>
       <form className="pt-card pt-form" onSubmit={submit} noValidate>
-        <SignedInAs action="Reporting" />
+        {forOffice ? (
+          <>
+            <p className="pt-fine pt-log-intro">For a problem a driver called in. It goes on the record under their name, marked “phoned in”, with who typed it.</p>
+            <label htmlFor="pt-caller">Who called it in?</label>
+            <select
+              id="pt-caller"
+              value={caller}
+              onChange={(e) => {
+                setCaller(e.target.value);
+                setErr('');
+              }}
+            >
+              <option value="">Pick one</option>
+              {callers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.sample ? ' (sample)' : ''}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <SignedInAs action="Reporting" />
+        )}
 
         <label htmlFor="pt-unit">Truck or trailer</label>
         <select id="pt-unit" value={unit} onChange={(e) => setUnit(e.target.value)}>
@@ -1118,7 +1197,7 @@ export function Report() {
               {u.sample ? ' (sample)' : ''}
             </option>
           ))}
-          {(!live || m.session.kind === 'driver') && <option value="__new">Not on the list: add it</option>}
+          {!forOffice && (!live || m.session.kind === 'driver') && <option value="__new">Not on the list: add it</option>}
         </select>
         {adding && (
           <div className="pt-two">
@@ -1153,7 +1232,15 @@ export function Report() {
 
         {crash && (
           <p className="pt-note">
-            <b>Everyone safe?</b> Call 911 if anyone is hurt, then call David. Fill this in once you can.
+            {forOffice ? (
+              <>
+                <b>Everyone safe?</b> Make sure 911 was called if anyone is hurt. Then ask the driver for the town, how many were hurt and whether anything was towed.
+              </>
+            ) : (
+              <>
+                <b>Everyone safe?</b> Call 911 if anyone is hurt, then call David. Fill this in once you can.
+              </>
+            )}
           </p>
         )}
 
@@ -1242,9 +1329,12 @@ export function Report() {
           </p>
         )}
         <button className="pt-btn red" type="submit" disabled={busy}>
-          {busy ? (files.length ? 'Sending report and photos…' : 'Sending…') : 'Send report'}
+          {busy ? (files.length ? 'Saving report and photos…' : 'Saving…') : forOffice ? 'Save report' : 'Send report'}
         </button>
-        <p className="pt-fine">The time is added for you.{live ? ' Photos are made smaller on your phone before they go.' : m.practice ? ' Practice: nothing is sent.' : ' Demo: it’s saved in this browser only.'}</p>
+        <p className="pt-fine">
+          {forOffice ? 'The report shows the time you save it. Photos they texted you can go on it too.' : 'The time is added for you.'}
+          {live ? (forOffice ? '' : ' Photos are made smaller on your phone before they go.') : m.practice ? ' Practice: nothing is sent.' : ' Demo: it’s saved in this browser only.'}
+        </p>
       </form>
     </Page>
   );
