@@ -71,6 +71,8 @@ export type Report = {
   status: ReportStatus;
   photos: number;
   photoIds?: string[]; // live only: photos the viewer may open
+  phoned?: boolean; // the driver phoned it in and the office typed it
+  loggedBy?: string; // office only: the office account that typed it
   sample?: boolean;
   crash?: CrashInfo;
   roadside?: RoadsideInfo;

@@ -227,6 +227,40 @@ describe('reports, photos and alerts', () => {
     expect(csv.split('\r\n')[0]).toContain('Repairs signed off');
     expect(csv).toContain('Port of entry');
   });
+  it('lets the office type up a problem a driver phoned in, under the driver’s name', async () => {
+    const o = await office();
+    const sam = await addDriver(o);
+    await addUnit(o);
+    expect((await post('report', { unit: '101', kind: 'Breakdown', text: 'Flat on the steer tire.' }, o)).status).toBe(400);
+    const r = await post('report', { unit: '101', kind: 'Breakdown', text: 'Flat on the steer tire.', urgent: true, by: sam }, o);
+    expect(r.status).toBe(200);
+    const { id } = (await r.json()) as { id: string };
+    expect((await state(o)).state.reports[0]).toMatchObject({ id, by: sam, phoned: true, loggedBy: 'daniel@fx4logistics.com', urgent: true });
+    expect(mails[0].text).toContain('Sam Driver (phoned in; typed up by daniel@fx4logistics.com)');
+    // the photos the driver texted can go on it too
+    const up = await handle(new Request(`https://www.fx4logistics.com/api/portal?op=photo&report=${id}`, { method: 'POST', headers: { cookie: o, 'x-fx4-portal': '1', 'content-type': 'image/jpeg' }, body: new Uint8Array([1]) }));
+    expect(up.status).toBe(200);
+    // the driver sees it as theirs, marked phoned in, without the office's address
+    const mine = (await state(await driver(sam))).state.reports.find((x) => x.id === id)!;
+    expect(mine.phoned).toBe(true);
+    expect(mine.loggedBy).toBeUndefined();
+    const csv = await (await get('op=export&what=reports', o)).text();
+    expect(csv.split('\r\n')[0]).toContain('Phoned in, typed by');
+    expect(csv).toContain('daniel@fx4logistics.com');
+  });
+  it('logs phoned-in problems only for people on the list, and drivers only in their own name', async () => {
+    const o = await office();
+    const sam = await addDriver(o);
+    const lee = await addDriver(o, 'Lee Driver', '(503) 555-0102');
+    await addUnit(o);
+    const c = await driver(sam);
+    expect((await post('report', { unit: '101', kind: 'Defect', text: 'Marker light out.', by: lee }, c)).status).toBe(200);
+    const theirs = (await state(o)).state.reports[0];
+    expect(theirs.by).toBe(sam);
+    expect(theirs.phoned).toBeUndefined();
+    expect((await post('person-save', { id: lee, name: 'Lee Driver', role: 'driver', title: '', phone: '(503) 555-0102', active: false }, o)).status).toBe(200);
+    expect((await post('report', { unit: '101', kind: 'Defect', text: 'Marker light out.', by: lee }, o)).status).toBe(400);
+  });
   it('keeps spreadsheet formulas out of exports', async () => {
     const o = await office();
     const sam = await addDriver(o);

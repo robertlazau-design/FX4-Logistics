@@ -535,7 +535,10 @@ export function Records() {
                       {c.place}, {c.state}
                       <small>{unitOf(s, r.unit)?.label}</small>
                     </td>
-                    <td>{nameOf(s, r.by)}</td>
+                    <td>
+                      {nameOf(s, r.by)}
+                      {r.phoned ? ' (phoned in)' : ''}
+                    </td>
                     <td>{c.hurt}</td>
                     <td>{c.deaths}</td>
                     <td>{c.towed}</td>
@@ -595,7 +598,10 @@ export function Records() {
                         {x.place}, {x.state}
                       </small>
                     </td>
-                    <td>{nameOf(s, r.by)}</td>
+                    <td>
+                      {nameOf(s, r.by)}
+                      {r.phoned ? ' (phoned in)' : ''}
+                    </td>
                     <td>{x.result}</td>
                     <td className={late ? 'pt-need' : undefined}>{clean ? 'Nothing to fix' : `${whenDay(due)}${late ? ', late' : ''}`}</td>
                     <td>
@@ -1523,6 +1529,11 @@ export function Maintenance() {
     .sort((a, b) => Number(b.urgent && b.status === 'Open') - Number(a.urgent && a.status === 'Open') || b.at - a.at);
   return (
     <Page title="Problems" back={{ to: '/portal/office', label: 'Office' }} wide>
+      <div className="pt-row2 pt-exports">
+        <Link className="pt-btn line" to="/portal/office/log">
+          <Icon name="phone" /> Log a phoned-in problem
+        </Link>
+      </div>
       <ul className="pt-unitgrid">
         {s.units
           .filter((u) => u.active !== false)
@@ -1557,7 +1568,7 @@ export function Maintenance() {
         ))}
       </div>
       {list.length === 0 ? (
-        <p className="pt-fine">{s.reports.length ? 'No reports here.' : 'No problems reported yet. Drivers send them from their phones, and they show up here right away.'}</p>
+        <p className="pt-fine">{s.reports.length ? 'No reports here.' : 'No problems reported yet. Drivers send them from their phones, and they show up here right away. If one calls a problem in, tap Log a phoned-in problem.'}</p>
       ) : (
         <ul className="pt-reportcards">
           {list.map((r) => {
@@ -1572,6 +1583,7 @@ export function Maintenance() {
                     {r.urgent && <span className="pt-urgent">Urgent</span>} {r.sample && <Sample />}
                     <small>
                       {nameOf(s, r.by)} · {when(r.at)} · {r.photos} {r.photos === 1 ? 'photo' : 'photos'}
+                      {r.phoned ? ` · phoned in${r.loggedBy ? `, typed by ${r.loggedBy}` : ''}` : ''}
                     </small>
                   </span>
                   <span className={cls(r.status)}>{r.status}</span>

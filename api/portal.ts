@@ -91,7 +91,7 @@ const DRIVER_DAYS = 400; // browsers cap cookies near 400 days
 const OFFICE_DAYS = 7;
 const MAX_PHOTOS = 6;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-const SCHEMA = '2';
+const SCHEMA = '3';
 const MAX_WAITING = 25; // join requests waiting for the office at once
 const MAX_UNCHECKED = 30; // units drivers added that the office hasn't checked yet
 
@@ -201,6 +201,8 @@ const DDL = [
   `ALTER TABLE units ADD COLUMN IF NOT EXISTS checked boolean NOT NULL DEFAULT true`,
   `ALTER TABLE units ADD COLUMN IF NOT EXISTS added_by text`,
   `CREATE TABLE IF NOT EXISTS answers (id bigserial PRIMARY KEY, key text NOT NULL, mode text NOT NULL, text text, at float8 NOT NULL, by text NOT NULL)`,
+  // Schema 3 (Nov 30, 2026): a problem a driver phoned in, typed by the office (who typed it).
+  `ALTER TABLE reports ADD COLUMN IF NOT EXISTS logged_by text`,
 ];
 
 async function migrate(db: Db) {
@@ -338,10 +340,14 @@ async function answersOut(d: Deps) {
   return out;
 }
 
-function reportOut(r: Row, photos: Row[], showPhotos: boolean): Report {
+function reportOut(r: Row, photos: Row[], showPhotos: boolean, office = false): Report {
   const mine = photos.filter((p) => p.report === r.id);
   const x: Report = { id: r.id, unit: r.unit, kind: r.kind, text: r.text, urgent: r.urgent, by: r.by, at: r.at, status: r.status, photos: mine.length };
   if (showPhotos) x.photoIds = mine.map((p) => p.id);
+  if (r.logged_by) {
+    x.phoned = true;
+    if (office) x.loggedBy = String(r.logged_by).replace(/^office:/, '');
+  }
   if (r.crash) x.crash = r.crash as CrashInfo;
   if (r.roadside) x.roadside = r.roadside as RoadsideInfo;
   return x;
@@ -389,7 +395,7 @@ async function stateFor(d: Deps, a: Auth): Promise<State> {
       d.db.q(`SELECT * FROM feedback`),
       d.db.q(`SELECT id, person, at, seen FROM devices WHERE off_at IS NULL ORDER BY at`),
     ]);
-    s.reports = reports.map((r) => reportOut(r, photos, true));
+    s.reports = reports.map((r) => reportOut(r, photos, true, true));
     s.signoffs = signoffs as Signoff[];
     for (const l of leaving) (s.leaving[l.person] ??= {})[l.step as LeavingStep] = l.at;
     s.feedback = feedback.map((f): Feedback => ({ guide: f.guide, helped: f.helped, by: f.person, at: f.at }));
@@ -606,8 +612,22 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     return json({ ok: true, version });
   },
 
+  // A driver reports from their own phone. The office can also type up a problem a driver phoned
+  // in: it goes on the record under that driver's name, marked as phoned in, with who typed it.
   async report({ d, a }, b) {
-    const me = needDriver(a);
+    let by: string;
+    let device: string | null = null;
+    let loggedBy: string | null = null;
+    if (a.kind === 'office') {
+      const p = await personRow(d, b.by);
+      if (!p.active || p.pending || p.declined_at) fail(400, 'Pick who called it in from the team list.');
+      by = p.id;
+      loggedBy = actorOf(a);
+    } else {
+      const me = needDriver(a);
+      by = me.person;
+      device = me.device;
+    }
     const u = await d.db.q(`SELECT * FROM units WHERE id = $1 AND active`, [id(b.unit, 'Truck or trailer')]);
     if (!u[0]) fail(400, 'Pick the truck or trailer.');
     const kind = oneOf(b.kind, KINDS, 'What happened');
@@ -630,14 +650,14 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
       const c = (b.roadside ?? {}) as Body;
       roadside = { place: str(c.place, 'Where', 1, 80), state: usState(c.state), result: oneOf(c.result, RESULTS, 'Result') };
     }
-    const rpt = { id: rid('r_'), unit: u[0].id, kind, text, urgent: bool(b.urgent), by: me.person, at: d.now(), status: 'Open', crash, roadside };
-    await d.db.q(`INSERT INTO reports (id, unit, kind, text, urgent, by, at, status, crash, roadside, device) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [
-      rpt.id, rpt.unit, rpt.kind, rpt.text, rpt.urgent, rpt.by, rpt.at, rpt.status, crash && JSON.stringify(crash), roadside && JSON.stringify(roadside), me.device,
+    const rpt = { id: rid('r_'), unit: u[0].id, kind, text, urgent: bool(b.urgent), by, at: d.now(), status: 'Open', crash, roadside };
+    await d.db.q(`INSERT INTO reports (id, unit, kind, text, urgent, by, at, status, crash, roadside, device, logged_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [
+      rpt.id, rpt.unit, rpt.kind, rpt.text, rpt.urgent, rpt.by, rpt.at, rpt.status, crash && JSON.stringify(crash), roadside && JSON.stringify(roadside), device, loggedBy,
     ]);
-    await log(d, a, 'report', rpt.id, { unit: rpt.unit, kind, urgent: rpt.urgent });
+    await log(d, a, 'report', rpt.id, { unit: rpt.unit, kind, urgent: rpt.urgent, ...(loggedBy ? { for: by } : {}) });
     if (rpt.urgent || kind === 'Crash') {
-      const who = (await d.db.q(`SELECT name FROM people WHERE id = $1`, [me.person]))[0]?.name ?? 'a driver';
-      await alert(d, rpt, who, u[0].label);
+      const name = (await d.db.q(`SELECT name FROM people WHERE id = $1`, [by]))[0]?.name ?? 'a driver';
+      await alert(d, rpt, loggedBy ? `${name} (phoned in; typed up by ${loggedBy.replace(/^office:/, '')})` : name, u[0].label);
     }
     return json({ ok: true, id: rpt.id });
   },
@@ -939,7 +959,10 @@ async function exportCsv({ d, a, url }: Ctx) {
     ];
   } else if (what === 'reports') {
     const r = await d.db.q(`SELECT * FROM reports ORDER BY at`);
-    rows = [['Sent (Pacific)', 'Unit', 'Kind', 'Urgent', 'Status', 'Driver', 'What they wrote'], ...r.map((x) => [stamp(x.at), units.get(x.unit) ?? x.unit, x.kind, x.urgent ? 'Yes' : 'No', x.status, people.get(x.by) ?? x.by, x.text])];
+    rows = [
+      ['Sent (Pacific)', 'Unit', 'Kind', 'Urgent', 'Status', 'Driver', 'What they wrote', 'Phoned in, typed by'],
+      ...r.map((x) => [stamp(x.at), units.get(x.unit) ?? x.unit, x.kind, x.urgent ? 'Yes' : 'No', x.status, people.get(x.by) ?? x.by, x.text, x.logged_by ? String(x.logged_by).replace(/^office:/, '') : '']),
+    ];
   } else return fail(400, 'Pick signoffs, accidents, inspections or reports.');
   await log(d, a, 'export', what);
   return new Response(csv(rows), {
