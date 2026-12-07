@@ -14,8 +14,6 @@ export type Person = {
   sample?: boolean;
   listed: boolean; // agreed to show their number on the Team page
   active?: boolean; // false once they've left (live only; their records stay)
-  last2?: string; // sign-in screen only: the last 2 digits of the number the code goes to
-  noPhone?: boolean; // sign-in screen only: no cell number on file yet
   pending?: boolean; // office view only: asked to join, waiting for the office's OK
   askedAt?: number; // office view only: when they asked
   declined?: boolean; // office view only: the office said they're not with FX4

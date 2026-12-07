@@ -66,7 +66,7 @@ describe('when a text code fails', () => {
   }
   const join = (handle: (r: Request) => Promise<Response>) =>
     handle(
-      new Request('https://www.fx4logistics.com/api/portal?op=join-send', {
+      new Request('https://www.fx4logistics.com/api/portal?op=code-send', {
         method: 'POST',
         headers: { 'x-fx4-portal': '1', 'content-type': 'application/json' },
         body: JSON.stringify({ name: 'Ray Driver', phone: '(503) 555-0199' }),
@@ -114,7 +114,7 @@ describe('when a text code fails', () => {
       codes.push(
         (
           await handle(
-            new Request('https://www.fx4logistics.com/api/portal?op=join-send', {
+            new Request('https://www.fx4logistics.com/api/portal?op=code-send', {
               method: 'POST',
               headers: { 'x-fx4-portal': '1', 'content-type': 'application/json', 'x-forwarded-for': `198.51.100.${i}` },
               body: JSON.stringify({ name: 'Ray Driver', phone: `(503) 555-${2000 + i}` }),

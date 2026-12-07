@@ -1,7 +1,8 @@
 // FX4 team portal. One portal for the whole team, no passwords: drivers sign in once per phone
 // with a texted code, and the office side (/portal/office) signs in with Google. It lives under
 // /portal, loads only when someone opens a portal link, and is never linked from the public
-// site, indexed or counted in analytics. Until the server is switched on it runs as the
+// site, indexed or counted in analytics. A phone sees nothing of it until it's signed in and the
+// office has OK'd that person: before that, only the sign-in or the waiting screen (useGate). Until the server is switched on it runs as the
 // in-browser demo with sample data; see store.ts. The guided tours (tours.ts, Tour.tsx) run on a
 // practice copy of it, even on the live portal.
 import { lazy, Suspense, useEffect } from 'react';
@@ -10,7 +11,7 @@ import { Sprites } from '../components/Graphics';
 import { FX4Mark } from '../components/Logo';
 import { actions, boot, personOf, toSign, unseenPosts, useMeta, usePortal, when } from './store';
 import { Icon, Page } from './ui';
-import { Home, Join, News, Report, Team, UnitPage, Units, WhoAmI } from './Driver';
+import { Home, News, Report, SignIn, Team, UnitPage, Units, Waiting, WhoAmI, useGate } from './Driver';
 import { GuideList, GuidePage } from './GuideScreens';
 import { Rules } from './Rules';
 import { AdminHome, Maintenance, OfficeGate, People, Questions, Records, Signoffs, UnitsAdmin } from './Admin';
@@ -43,6 +44,9 @@ export default function PortalApp() {
   // Signed in as the office (Daniel or David): the logo and the first tabs lead back to the office
   // side, with the count of problems not fixed yet, so they never get stuck on the driver screens.
   const isOffice = m.session.kind === 'office';
+  const gate = useGate();
+  // Not signed in, or waiting for the office's OK: no tabs, no menu, just the one screen.
+  const shut = gate !== 'in' && !isOffice;
   const notFixed = isOffice ? s.reports.filter((r) => r.status !== 'Fixed').length : 0;
 
   if (m.mode === 'loading')
@@ -70,16 +74,11 @@ export default function PortalApp() {
             </span>
           </Link>
           {/* On the office sign-in screen the drivers' sign-in link would only mislead. */}
-          {(!office || isOffice) && <Link className="pt-me" to="/portal/me">
+          {(!office || isOffice) && !shut && <Link className="pt-me" to="/portal/me">
             {m.session.kind === 'office' ? (
               <>
                 Office
                 <small>Signed in · Sign out</small>
-              </>
-            ) : m.session.kind === 'pending' ? (
-              <>
-                Waiting
-                <small>Tap to check</small>
               </>
             ) : me ? (
               <>
@@ -94,7 +93,7 @@ export default function PortalApp() {
             )}
           </Link>}
         </div>
-        <nav className="pt-tabs" aria-label="Portal">
+        {!shut && <nav className="pt-tabs" aria-label="Portal">
           {isOffice ? (
             <>
               <Tab to="/portal/office" end icon="home" label="Office" />
@@ -106,7 +105,7 @@ export default function PortalApp() {
           <Tab to="/portal/guides" icon="book" label="Guides" />
           <Tab to="/portal/rules" icon="shield" label="Rules" badge={sign} />
           <Tab to="/portal/team" icon="users" label="Team" badge={news} badgeLabel="new announcement" />
-        </nav>
+        </nav>}
       </header>
       {m.offline && (
         <p className="pt-offline" role="status">
@@ -150,11 +149,15 @@ export default function PortalApp() {
               <Route path="*" element={<Missing />} />
             </Routes>
           </OfficeGate>
+        ) : gate === 'waiting' ? (
+          <Waiting />
+        ) : gate === 'signin' ? (
+          <SignIn />
         ) : (
           <Routes>
             <Route path="/portal" element={<Home />} />
             <Route path="/portal/me" element={<WhoAmI />} />
-            <Route path="/portal/join" element={<Join />} />
+            <Route path="/portal/join" element={<WhoAmI />} />
             <Route path="/portal/start" element={<StartHere />} />
             <Route path="/portal/units" element={<Units />} />
             <Route path="/portal/unit/:id" element={<UnitPage />} />

@@ -89,6 +89,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const DRIVER_DAYS = 400; // browsers cap cookies near 400 days
 const OFFICE_DAYS = 7;
+const PASS_MINUTES = 20; // a new number has this long to send their name after the code checks out
 const MAX_PHOTOS = 6;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const SCHEMA = '3';
@@ -284,7 +285,7 @@ async function authOf(req: Request, d: Deps): Promise<Auth> {
 
 const actorOf = (a: Auth) => (a.kind === 'office' ? `office:${a.email}` : a.kind === 'driver' || a.kind === 'pending' ? a.person : 'anyone');
 const viewerOf = (a: Auth) => (a.kind === 'office' ? `office:${a.email}` : a.kind === 'driver' ? a.person : '');
-const WAITING = 'The office hasn’t OK’d you yet. You can use the guides until they do.';
+const WAITING = 'The office hasn’t OK’d you yet. Call the office if it can’t wait.';
 const needOffice = (a: Auth) => (a.kind === 'office' ? a : fail(403, 'Only the office can do that. Sign in on the office side.'));
 const needDriver = (a: Auth) => (a.kind === 'driver' ? a : a.kind === 'pending' ? fail(403, WAITING) : fail(401, 'Sign in on this phone first.'));
 const needSignedIn = (a: Auth) => (a.kind === 'office' || a.kind === 'driver' ? a : a.kind === 'pending' ? fail(403, WAITING) : fail(401, 'Sign in on this phone first.'));
@@ -310,13 +311,8 @@ const ipOf = (req: Request) => (req.headers.get('x-forwarded-for') ?? req.header
 
 const kindLabel = (k: string) => UNIT_LIST.find((u) => u.kind === k)?.label ?? k;
 
-function personOut(r: Row, view: 'none' | 'driver' | 'office'): Person {
+function personOut(r: Row, view: 'driver' | 'office'): Person {
   const p: Person = { id: r.id, name: r.name, role: r.role, title: r.title, listed: r.listed };
-  if (view === 'none') {
-    if (r.phone) p.last2 = String(r.phone).slice(-2);
-    else p.noPhone = true;
-    return p;
-  }
   if (r.phone && (view === 'office' || r.listed)) {
     p.phone = display(r.phone);
     p.tel = `tel:${r.phone}`;
@@ -378,13 +374,9 @@ const empty = (): State => ({ v: 3, me: null, meAt: null, people: [], units: [],
 
 async function stateFor(d: Deps, a: Auth): Promise<State> {
   const s = empty();
-  if (a.kind === 'none' || a.kind === 'pending') {
-    // The sign-in screen: names to pick from, and nothing else. Someone waiting for the office's
-    // OK sees the same (and the guides, which are open to anyone with the link).
-    const rows = await d.db.q(`SELECT * FROM people WHERE active AND NOT pending AND role <> 'owner' ORDER BY name`);
-    s.people = rows.map((r) => personOut(r, 'none'));
-    return s;
-  }
+  // A signed-out phone, or someone waiting for the office's OK, gets nothing at all: no names,
+  // no units, no answers. Their screen is the sign-in or the waiting screen (Robert, Dec 7, 2026).
+  if (a.kind === 'none' || a.kind === 'pending') return s;
   const office = a.kind === 'office';
   const view = office ? 'office' : 'driver';
   s.answers = await answersOut(d);
@@ -469,49 +461,78 @@ async function alert(d: Deps, r: Row, who: string, unit: string) {
   }
 }
 
+// The person a cell number belongs to: someone on the list, or someone already waiting.
+async function personByPhone(d: Deps, phone: string): Promise<Row | undefined> {
+  const r = await d.db.q(`SELECT * FROM people WHERE phone = $1 AND active ORDER BY pending, created_at LIMIT 1`, [phone]);
+  if (r[0]?.role === 'owner') fail(400, 'That number signs in on the office side, with an office login.');
+  return r[0];
+}
+
+// Signs this phone in as that person. Someone the office hasn't OK'd yet gets the waiting screen.
+async function phoneOn(d: Deps, p: Row) {
+  const dev = token();
+  await d.db.q(`INSERT INTO devices (id, person, at, seen) VALUES ($1, $2, $3, $3)`, [dev, p.id, d.now()]);
+  await log(d, p.pending ? { kind: 'pending', person: p.id, device: dev } : { kind: 'driver', person: p.id, device: dev, deviceAt: d.now() }, 'phone-on', p.id);
+  const cookie = await sign(d.env, { k: 'd', dev }, DRIVER_DAYS, d.now());
+  return json({ ok: true, waiting: !!p.pending }, 200, { 'set-cookie': setCookie(cookie, DRIVER_DAYS) });
+}
+
 const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
   /* Signing in */
 
+  // Signing in on a phone: the driver types their cell number and we text a code to it. Nobody
+  // picks from a list, and the answer is the same whether or not the number is on the team list,
+  // so a stranger learns nothing about who drives for FX4 (Robert, Dec 7, 2026).
   async 'code-send'({ req, d }, b) {
-    const p = await personRow(d, b.person);
-    if (!p.active || p.role === 'owner') fail(400, 'That name signs in on the office side.');
-    if (p.pending) fail(400, 'The office hasn’t OK’d that name yet.');
-    if (!p.phone) fail(400, 'There’s no cell number on file for that name yet. Call the office.');
+    const phone = e164(str(b.phone, 'Your cell number', 7, 20));
     if (!d.sms) fail(503, 'Text codes aren’t switched on yet. Call the office.');
-    await limit(d, 'send', p.id, 3, 15 * MIN, 'That’s 3 codes in 15 minutes. Wait a bit, or call the office.');
-    await limit(d, 'send', p.id, 10, DAY, 'Too many codes today for that name. Call the office.');
+    await limit(d, 'send', phone, 3, 15 * MIN, 'That’s 3 codes in 15 minutes. Wait a bit, or call the office.');
+    await limit(d, 'send', phone, 10, DAY, 'Too many codes today for that number. Call the office.');
     await limit(d, 'send-ip', ipOf(req), 20, HOUR, 'Too many codes from here. Try again in an hour, or call the office.');
-    const tried = await attempt(d, 'send', p.id);
+    // Texts to numbers that aren't on the list are capped in total, against SMS pumping. People on
+    // the list always get their code, even while the cap is reached. (That one case says the cap
+    // is reached, which shows the number isn't on the list; it only happens under a flood.)
+    const known = (await d.db.q(`SELECT 1 FROM people WHERE phone = $1 AND active LIMIT 1`, [phone])).length > 0;
+    if (!known) {
+      await limit(d, 'join-all', 'all', JOIN_TEXTS_HOUR, HOUR, 'Lots of codes went out in the last hour. Try again in an hour, or call the office.');
+      await limit(d, 'join-all', 'all', JOIN_TEXTS_DAY, DAY, 'Lots of codes went out today. Try again tomorrow, or call the office.');
+    }
+    const tried = await attempt(d, 'send', phone);
+    const total = known ? null : await attempt(d, 'join-all', 'all');
     await attempt(d, 'send-ip', ipOf(req));
     try {
-      await d.sms!.send(p.phone);
+      await d.sms!.send(phone);
     } catch (e) {
+      // Refused texts cost nothing, so they don't use up the number's limit or the total.
       await unAttempt(d, tried);
+      if (total) await unAttempt(d, total);
       textFailed(e, 'send');
     }
-    return json({ ok: true, last2: String(p.phone).slice(-2) });
+    return json({ ok: true, last2: phone.slice(-2) });
   },
 
+  // The code checks out: someone on the list is signed in (or, if they're still waiting for the
+  // office, sees the waiting screen). A new number gets a 20-minute pass to send their name with.
   async 'code-check'({ d }, b) {
-    const p = await personRow(d, b.person);
+    const phone = e164(str(b.phone, 'Your cell number', 7, 20));
     const code = typeof b.code === 'string' ? b.code.trim() : '';
     if (!/^\d{4,10}$/.test(code)) fail(400, 'Type the numbers from the text.');
-    if (!p.active || !p.phone || p.role === 'owner' || p.pending) fail(400, 'That name can’t sign in here.');
     if (!d.sms) fail(503, 'Text codes aren’t switched on yet. Call the office.');
-    await limit(d, 'check', p.id, 10, HOUR, 'Too many tries. Wait an hour, or call the office.');
-    await attempt(d, 'check', p.id);
+    await limit(d, 'check', phone, 10, HOUR, 'Too many tries. Wait an hour, or call the office.');
+    await attempt(d, 'check', phone);
     let ok = false;
     try {
-      ok = await d.sms!.check(p.phone, code);
+      ok = await d.sms!.check(phone, code);
     } catch (e) {
       textFailed(e, 'check');
     }
     if (!ok) fail(400, 'That code doesn’t match, or it ran out. Check the text, or send a new code.');
-    const dev = token();
-    await d.db.q(`INSERT INTO devices (id, person, at, seen) VALUES ($1, $2, $3, $3)`, [dev, p.id, d.now()]);
-    await log(d, { kind: 'driver', person: p.id, device: dev, deviceAt: d.now() }, 'phone-on', p.id);
-    const cookie = await sign(d.env, { k: 'd', dev }, DRIVER_DAYS, d.now());
-    return json({ ok: true }, 200, { 'set-cookie': setCookie(cookie, DRIVER_DAYS) });
+    const p = await personByPhone(d, phone);
+    if (!p) {
+      const pass = await sign(d.env, { k: 'v', ph: phone }, PASS_MINUTES / (24 * 60), d.now());
+      return json({ ok: true, needName: true, pass });
+    }
+    return phoneOn(d, p);
   },
 
   async 'office-signin'({ d }, b) {
@@ -531,56 +552,19 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
     return json({ ok: true }, 200, { 'set-cookie': setCookie(cookie, OFFICE_DAYS) });
   },
 
-  // Not on the team list yet: a driver types their name and cell number. The code texted to that
-  // number proves it's theirs; then they wait for the office's OK. If the number already belongs
-  // to someone on the team, the same code simply signs them in.
-  async 'join-send'({ req, d }, b) {
-    nameOf(b.name, 'Your name', 2);
-    const phone = e164(str(b.phone, 'Your cell number', 7, 20));
-    if (!d.sms) fail(503, 'Text codes aren’t switched on yet. Call the office.');
-    await limit(d, 'send', phone, 3, 15 * MIN, 'That’s 3 codes in 15 minutes. Wait a bit, or call the office.');
-    await limit(d, 'send', phone, 10, DAY, 'Too many codes today for that number. Call the office.');
-    await limit(d, 'send-ip', ipOf(req), 20, HOUR, 'Too many codes from here. Try again in an hour, or call the office.');
-    await limit(d, 'join-all', 'all', JOIN_TEXTS_HOUR, HOUR, 'Lots of people are asking to join right now. Try again in an hour, or call the office.');
-    await limit(d, 'join-all', 'all', JOIN_TEXTS_DAY, DAY, 'Lots of people asked to join today. Try again tomorrow, or call the office.');
-    const known = await d.db.q(`SELECT 1 FROM people WHERE phone = $1 AND active`, [phone]);
-    if (!known.length) {
-      const w = await d.db.q(`SELECT count(*)::int AS n FROM people WHERE pending AND active`);
-      if (w[0].n >= MAX_WAITING) fail(429, 'Too many people are waiting for the office right now. Call the office.');
-    }
-    const tried = await attempt(d, 'send', phone);
-    const total = await attempt(d, 'join-all', 'all');
-    await attempt(d, 'send-ip', ipOf(req));
+  // A new number, checked by text: their name goes to the office, and the phone waits for the
+  // office's OK. The pass from code-check proves the number; a session cookie never works as one.
+  async join({ d }, b) {
+    let claims: Record<string, unknown> = {};
     try {
-      await d.sms!.send(phone);
-    } catch (e) {
-      // Refused texts cost nothing, so they don't use up the total either.
-      await unAttempt(d, tried);
-      await unAttempt(d, total);
-      textFailed(e, 'send');
+      claims = (await jwtVerify(str(b.pass, 'Pass', 10, 2000), key(d.env), { algorithms: ['HS256'], currentDate: new Date(d.now()) })).payload as Record<string, unknown>;
+    } catch {
+      claims = {};
     }
-    return json({ ok: true, last2: phone.slice(-2) });
-  },
-
-  async 'join-check'({ d }, b) {
+    if (claims.k !== 'v' || typeof claims.ph !== 'string') fail(400, 'That took too long. Start again with your number.');
+    const phone = claims.ph as string;
     const name = nameOf(b.name, 'Your name', 2);
-    const phone = e164(str(b.phone, 'Your cell number', 7, 20));
-    const code = typeof b.code === 'string' ? b.code.trim() : '';
-    if (!/^\d{4,10}$/.test(code)) fail(400, 'Type the numbers from the text.');
-    if (!d.sms) fail(503, 'Text codes aren’t switched on yet. Call the office.');
-    await limit(d, 'check', phone, 10, HOUR, 'Too many tries. Wait an hour, or call the office.');
-    await attempt(d, 'check', phone);
-    let ok = false;
-    try {
-      ok = await d.sms!.check(phone, code);
-    } catch (e) {
-      textFailed(e, 'check');
-    }
-    if (!ok) fail(400, 'That code doesn’t match, or it ran out. Check the text, or send a new code.');
-    // Someone already on the list (or already waiting) with this number: that's them.
-    const had = await d.db.q(`SELECT * FROM people WHERE phone = $1 AND active ORDER BY pending, created_at LIMIT 1`, [phone]);
-    let p = had[0];
-    if (p?.role === 'owner') fail(400, 'That number signs in on the office side.');
+    let p = await personByPhone(d, phone);
     if (!p) {
       const w = await d.db.q(`SELECT count(*)::int AS n FROM people WHERE pending AND active`);
       if (w[0].n >= MAX_WAITING) fail(429, 'Too many people are waiting for the office right now. Call the office.');
@@ -599,11 +583,7 @@ const POSTS: Record<string, (c: Ctx, b: Body) => Promise<Response>> = {
         }
       }
     }
-    const dev = token();
-    await d.db.q(`INSERT INTO devices (id, person, at, seen) VALUES ($1, $2, $3, $3)`, [dev, p.id, d.now()]);
-    await log(d, { kind: p.pending ? 'pending' : 'driver', person: p.id, device: dev, deviceAt: d.now() }, 'phone-on', p.id);
-    const cookie = await sign(d.env, { k: 'd', dev }, DRIVER_DAYS, d.now());
-    return json({ ok: true, waiting: !!p.pending }, 200, { 'set-cookie': setCookie(cookie, DRIVER_DAYS) });
+    return phoneOn(d, p);
   },
 
   async signout({ d, a }) {

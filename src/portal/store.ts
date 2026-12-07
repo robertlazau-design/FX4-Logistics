@@ -246,7 +246,8 @@ if (typeof window !== 'undefined') {
 
 /* ---------- Talking to the server ---------- */
 
-export type Result = { ok: true; id?: string; last2?: string; waiting?: boolean } | { ok: false; error: string };
+// `needName` and `pass`: the code checked out for a number that isn't on the list yet; their name comes next.
+export type Result = { ok: true; id?: string; last2?: string; waiting?: boolean; needName?: boolean; pass?: string } | { ok: false; error: string };
 
 async function call(op: string, body: unknown = {}, query = ''): Promise<Result> {
   try {
@@ -256,9 +257,9 @@ async function call(op: string, body: unknown = {}, query = ''): Promise<Result>
       headers: { 'content-type': 'application/json', 'x-fx4-portal': '1' },
       body: JSON.stringify(body),
     });
-    const j = (await r.json().catch(() => ({}))) as { error?: string; id?: string; last2?: string; waiting?: boolean };
+    const j = (await r.json().catch(() => ({}))) as { error?: string; id?: string; last2?: string; waiting?: boolean; needName?: boolean; pass?: string };
     if (!r.ok) return { ok: false, error: j.error ?? 'That didn’t save. Try again.' };
-    return { ok: true, id: j.id, last2: j.last2, waiting: j.waiting };
+    return { ok: true, id: j.id, last2: j.last2, waiting: j.waiting, needName: j.needName, pass: j.pass };
   } catch {
     return { ok: false, error: navigator.onLine === false ? 'No signal right now. Try again when you have signal, or call David.' : 'That didn’t reach the office. Try again in a minute.' };
   }
@@ -316,6 +317,7 @@ export function useMeta(): Meta {
 }
 
 const uid = () => Math.random().toString(36).slice(2, 9);
+const tenDigits = (phone: string) => phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
 export const viewer = (s: State) => (meta.session.kind === 'office' ? `office:${meta.session.email}` : (s.me ?? PHONE));
 
 export type NewReport = Omit<Report, 'id' | 'at' | 'status' | 'photos' | 'by' | 'phoned' | 'loggedBy'> & { by?: string };
@@ -329,32 +331,34 @@ export const actions = {
 
   // Demo only: who's using this phone. Live, the server decides from the texted code.
   setMe: (person: string | null) => update((s) => ({ ...s, me: person, meAt: person ? Date.now() : null })),
-  sendCode: (person: string) => call('code-send', { person }),
-  async checkCode(person: string, code: string) {
-    const r = await call('code-check', { person, code });
-    if (r.ok) await refresh();
+  // Signing in by cell number, with no list of names. Live, the server texts the code and works
+  // out who that number belongs to. Demo: no text (the code shows on screen), and the sample
+  // people are matched by their numbers.
+  sendCode: (phone: string): Promise<Result> => (isLive() ? call('code-send', { phone }) : Promise.resolve({ ok: true, last2: tenDigits(phone).slice(-2) })),
+  async checkCode(phone: string, code: string): Promise<Result> {
+    if (!isLive()) {
+      const digits = tenDigits(phone);
+      const had = state.people.find((p) => p.active !== false && !p.declined && !!p.phone && tenDigits(p.phone) === digits);
+      if (had?.role === 'owner') return { ok: false, error: 'That number signs in on the office side, with an office login.' };
+      if (!had) return { ok: true, needName: true, pass: `demo:${digits}` };
+      update((s) => ({ ...s, me: had.id, meAt: Date.now() }));
+      return { ok: true, waiting: !!had.pending };
+    }
+    const r = await call('code-check', { phone, code });
+    if (r.ok && !r.needName) await refresh();
     return r;
   },
-  // Not on the list yet: name and cell number, then the texted code. Live, the server answers
-  // `waiting` until the office OKs them (or signs them straight in if the number is on the list).
-  // Demo: no text; the request shows on the office side of this same browser.
-  joinSend: (name: string, phone: string): Promise<Result> => {
-    if (!isLive()) return Promise.resolve({ ok: true, last2: phone.replace(/\D/g, '').slice(-2) });
-    return call('join-send', { name, phone });
-  },
-  async joinCheck(name: string, phone: string, code: string, listed: boolean): Promise<Result> {
+  // A new number, checked by text: their name goes to the office and the phone waits for the OK.
+  // Demo: the request shows on the office side of this same browser.
+  async join(pass: string, name: string, listed: boolean): Promise<Result> {
     if (!isLive()) {
-      const digits = phone.replace(/\D/g, '').slice(-10);
+      const digits = pass.replace(/^demo:/, '');
+      const id = `p-${uid()}`;
       const shown = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
-      const had = state.people.find((p) => p.phone === shown && p.active !== false);
-      if (had && !had.pending) {
-        update((s) => ({ ...s, me: had.id, meAt: Date.now() }));
-        return { ok: true, waiting: false };
-      }
-      if (!had) update((s) => ({ ...s, people: [...s.people, { id: `p-${uid()}`, name, role: 'driver', title: '', phone: shown, tel: `tel:+1${digits}`, listed, pending: true, askedAt: Date.now() }] }));
+      update((s) => ({ ...s, me: id, meAt: Date.now(), people: [...s.people, { id, name, role: 'driver', title: '', phone: shown, tel: `tel:+1${digits}`, listed, pending: true, askedAt: Date.now() }] }));
       return { ok: true, waiting: true };
     }
-    const r = await call('join-check', { name, phone, code, listed });
+    const r = await call('join', { pass, name, listed });
     if (r.ok) await refresh();
     return r;
   },
