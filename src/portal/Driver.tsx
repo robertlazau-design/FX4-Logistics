@@ -1,8 +1,8 @@
 // The screens a driver uses: home, signing in on this phone, asking to join, trailer and truck
 // pages (and adding one that isn't on the list), report a problem, the team list and
-// announcements. A driver signs in once per phone with a code texted to the number the office has
-// for them; someone not on the list yet asks to join and waits for the office's OK. There are no
-// passwords.
+// announcements. A driver signs in once per phone with their cell number and a code texted to it;
+// a number not on the list adds their name and waits for the office's OK. There are no passwords,
+// and nothing shows before the sign-in (see useGate).
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { TrailerArt } from '../components/Graphics';
@@ -37,17 +37,33 @@ import { TourButton } from './Tour';
 
 /* ---------- Signing in on this phone ---------- */
 
-// Live, with nobody signed in on this phone: the screens that need the team's data ask for a
-// sign-in first. Guides and the first-week page stay open to anyone with the link.
+// Who gets past the front door (Robert, Dec 7, 2026). Live, only a phone the office has OK'd
+// sees the portal: a signed-out phone gets the sign-in screen, and someone who asked to join gets
+// the waiting screen until Daniel or David OKs them. No guides, names, tours or first-week page
+// before that. The demo works the same way with its sample people. A tour's practice copy (made-up
+// data) and the office are always in.
+export type Gate = 'in' | 'signin' | 'waiting';
+export function useGate(): Gate {
+  const s = usePortal();
+  const m = useMeta();
+  if (m.practice || m.mode === 'loading') return 'in';
+  if (m.mode === 'live') return m.session.kind === 'none' ? 'signin' : m.session.kind === 'pending' ? 'waiting' : 'in';
+  const me = personOf(s, s.me);
+  if (!me || me.active === false || me.declined) return 'signin';
+  return me.pending ? 'waiting' : 'in';
+}
+
+// The screens with the team's data also check for themselves, in case one is ever shown without
+// the gate.
 export function useLocked() {
   const m = useMeta();
   return m.mode === 'live' && (m.session.kind === 'none' || m.session.kind === 'pending');
 }
 
-// Where to go back to after signing in: the page that asked (a unit opened from its sticker, say).
+// Where to go after signing in on the sign-in page itself: the page that sent them there, or home.
 const backTo = (state: unknown) => {
   const from = (state as { from?: string } | null)?.from;
-  return from && from.startsWith('/portal') && !from.startsWith('/portal/me') ? from : '/portal';
+  return from && from.startsWith('/portal') && !from.startsWith('/portal/me') && !from.startsWith('/portal/join') ? from : '/portal';
 };
 
 export function NeedSignIn({ what }: { what: string }) {
@@ -56,12 +72,7 @@ export function NeedSignIn({ what }: { what: string }) {
   if (m.session.kind === 'pending')
     return (
       <div className="pt-card pt-form">
-        <p>
-          You’ll see {what} as soon as the office OKs you. The guides work now.
-        </p>
-        <Link className="pt-btn line block" to="/portal/me">
-          Check if I’m in
-        </Link>
+        <p>You’ll see {what} as soon as the office OKs you.</p>
       </div>
     );
   return (
@@ -74,19 +85,22 @@ export function NeedSignIn({ what }: { what: string }) {
   );
 }
 
-// Asked to join, checked by text, and waiting for Daniel or David to OK it.
-function Waiting({ name }: { name: string }) {
+// Asked to join, checked by text, and waiting for Daniel or David to OK it. This is all they see
+// until then: a thank-you, the office's number, a way to check and a way to cancel.
+export function Waiting() {
+  const s = usePortal();
   const m = useMeta();
   const [busy, setBusy] = useState(false);
   const [checked, setChecked] = useState(false);
   const live = m.mode === 'live';
+  const name = live ? (m.session.kind === 'pending' ? m.session.name : '') : (personOf(s, s.me)?.name ?? '');
+  const first = name.trim().split(/\s+/)[0];
   return (
-    <Page title="Waiting for the office" back={{ to: '/portal', label: 'Home' }}>
+    <Page title="Waiting for the office">
       <div className="pt-card pt-done">
         <Icon name="check" size={32} />
         <p>
-          Thanks{name ? `, ${name.split(' ')[0]}` : ''}. {live ? 'Your number checked out, and your request is with the office.' : 'Your request is on the office side of this browser.'} You’re in as soon as Daniel
-          or David OKs it{live ? ', right here on this phone' : ''}.
+          Thanks{first ? `, ${first}` : ''}. Daniel or David will OK you soon. You’re in as soon as they do, right here on this phone.
         </p>
       </div>
       {live ? (
@@ -106,88 +120,140 @@ function Waiting({ name }: { name: string }) {
           </button>
           {checked && m.session.kind === 'pending' && (
             <p className="pt-fine" role="status">
-              Not yet. Want it sooner? Call David.
+              Not yet. Want it sooner? Call the office.
             </p>
           )}
         </>
       ) : (
         <p className="pt-demo-code" role="note">
-          <b>Demo:</b> open the office side (link in the yellow bar), OK the request on the Team list, then come back and pick your name.
+          <b>Demo:</b> open the office side (link in the yellow bar), OK the request on the Team list, then come back here.
         </p>
       )}
-      <h2 className="pt-h2">While you wait</h2>
-      <TourButton who="driver" label="Take the 2-minute tour" sub="A practice run. Nothing you tap is real." />
-      <Link className="pt-btn line block" to="/portal/start">
-        <Icon name="flag" /> Read your first week
-      </Link>
-      <CallDavid block />
-      {live && (
-        <button className="pt-btn line block" type="button" onClick={() => void actions.signOut()}>
-          Cancel on this phone
-        </button>
-      )}
+      <a className="pt-call block" href={OFFICE.tel}>
+        <Icon name="phone" size={22} />
+        <span>
+          Call the office
+          <small>{OFFICE.phone}</small>
+        </span>
+      </a>
+      <button className="pt-btn line block" type="button" onClick={() => void actions.signOut()}>
+        Cancel on this phone
+      </button>
     </Page>
   );
 }
 
-// Not on the list: name and cell, then the texted code. The code proves the number is theirs; the
-// office still OKs them. A number already on the list just signs that person in.
-export function Join() {
+// Sign in on this phone: type your cell number, then the code we text to it. Once per phone, no
+// password, and no list of names to pick from. A number that isn't on the list then adds their
+// name and waits for the office's OK; someone the office added gets straight in. In the demo
+// nothing is texted: the code shows on screen. Daniel and David sign in on the office side.
+const newCode = () => String(Math.floor(100000 + Math.random() * 900000));
+const pretty = (d: string) => `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+const tenDigits = (v: string) => v.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+
+export function SignIn() {
   const m = useMeta();
   const live = m.mode === 'live';
   const nav = useNavigate();
-  const after = backTo(useLocation().state);
-  const [name, setName] = useState('');
+  const loc = useLocation();
   const [phone, setPhone] = useState('');
-  const [listed, setListed] = useState(false);
-  const [sent, setSent] = useState<{ last2: string; code: string } | null>(null);
+  const [sent, setSent] = useState<{ code: string } | null>(null);
   const [entry, setEntry] = useState('');
+  const [pass, setPass] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [listed, setListed] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [waiting, setWaiting] = useState(false);
-  const digits = phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
-
-  if (live && m.session.kind === 'pending') return <Waiting name={m.session.name} />;
-  if (waiting) return <Waiting name={name} />;
-  if (live && m.session.kind !== 'none')
-    return (
-      <Page title="You’re signed in" back={{ to: '/portal', label: 'Home' }}>
-        <p>This phone is already signed in{m.session.kind === 'office' ? ' to the office side' : ''}.</p>
-        <Link className="pt-btn block" to="/portal">
-          Home
-        </Link>
-      </Page>
-    );
+  const digits = tenDigits(phone);
+  // From the sign-in page itself, go on to where they were headed. Anywhere else (a unit opened
+  // from its sticker, say), the page they opened simply shows once they're in.
+  const done = () => {
+    if (loc.pathname === '/portal/me' || loc.pathname === '/portal/join') nav(backTo(loc.state));
+  };
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (name.trim().length < 2) return setErr('Add your first and last name.');
     if (digits.length !== 10) return setErr('Use your 10-digit cell number, like (503) 555-0101.');
     setErr('');
     setBusy(true);
-    const r = await actions.joinSend(name.trim(), digits);
+    const r = await actions.sendCode(digits);
     setBusy(false);
     if (!r.ok) return setErr(r.error);
     setEntry('');
-    setSent({ last2: r.last2 ?? digits.slice(-2), code: live ? '' : newCode() });
+    setSent({ code: live ? '' : newCode() });
   };
   const check = async (e: FormEvent) => {
     e.preventDefault();
     if (entry.length < 6) return setErr('Type all 6 numbers.');
     if (!live && entry !== sent?.code) return setErr('That code doesn’t match. Check the text, or send a new code.');
+    setErr('');
     setBusy(true);
-    const r = await actions.joinCheck(name.trim(), digits, entry, listed);
+    const r = await actions.checkCode(digits, entry);
     setBusy(false);
     if (!r.ok) return setErr(r.error);
-    if (r.waiting) setWaiting(true);
-    else nav(after);
+    if (r.needName) return setPass(r.pass ?? '');
+    done();
   };
+  const ask = async (e: FormEvent) => {
+    e.preventDefault();
+    if (name.trim().length < 2) return setErr('Add your first and last name.');
+    setErr('');
+    setBusy(true);
+    const r = await actions.join(pass ?? '', name.trim(), listed);
+    setBusy(false);
+    if (!r.ok) {
+      // The check ran out (20 minutes): start again from the number.
+      if (/Start again/.test(r.error)) {
+        setPass(null);
+        setSent(null);
+      }
+      return setErr(r.error);
+    }
+    done();
+  };
+  const problem = err && (
+    <p className="pt-err" id="pt-signin-err" role="alert">
+      {err}
+    </p>
+  );
+
+  if (pass !== null)
+    return (
+      <Page title="You’re new here">
+        <p className="pt-lede">Your number checked out. Add your name, and Daniel or David will OK you. Then you’re in, right here on this phone.</p>
+        <form className="pt-card pt-form" onSubmit={ask} noValidate>
+          <label htmlFor="pt-jname">Your name</label>
+          <input
+            id="pt-jname"
+            autoComplete="name"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setErr('');
+            }}
+            aria-invalid={!!err}
+            aria-describedby={err ? 'pt-signin-err' : undefined}
+          />
+          <label className="pt-check">
+            <input type="checkbox" checked={listed} onChange={(e) => setListed(e.target.checked)} />
+            Show my number to the rest of the FX4 team
+          </label>
+          {problem}
+          <button className="pt-btn block" type="submit" disabled={busy}>
+            {busy ? 'Sending…' : 'Send to the office'}
+          </button>
+        </form>
+        <p className="pt-fine">
+          Already on the team? The office may have another number for you. Call them at <a href={OFFICE.tel}>{OFFICE.phone}</a>.
+        </p>
+      </Page>
+    );
 
   if (sent)
     return (
-      <Page title="Check it’s you" back={{ to: '/portal/me', label: 'Sign in' }}>
+      <Page title="Check it’s you">
         <p className="pt-lede">
-          We texted a 6-digit code to <b className="mono pt-nowrap">{masked(sent.last2)}</b>. Type it here.
+          We texted a 6-digit code to <b className="mono pt-nowrap">{pretty(digits)}</b>. Type it here.
         </p>
         {!live && (
           <p className="pt-demo-code" role="note">
@@ -195,9 +261,9 @@ export function Join() {
           </p>
         )}
         <form className="pt-card pt-form" onSubmit={check} noValidate>
-          <label htmlFor="pt-jcode">Code from the text</label>
+          <label htmlFor="pt-code">Code from the text</label>
           <input
-            id="pt-jcode"
+            id="pt-code"
             className="pt-code"
             inputMode="numeric"
             autoComplete="one-time-code"
@@ -208,21 +274,25 @@ export function Join() {
               setErr('');
             }}
             aria-invalid={!!err}
+            aria-describedby={err ? 'pt-signin-err' : undefined}
           />
-          {err && (
-            <p className="pt-err" role="alert">
-              {err}
-            </p>
-          )}
+          {problem}
           <button className="pt-btn block" type="submit" disabled={busy}>
-            {busy ? 'Checking…' : 'Send my request'}
+            {busy ? 'Checking…' : 'Sign in'}
           </button>
         </form>
         <div className="pt-row2">
           <button className="pt-btn line" type="button" disabled={busy} onClick={() => void send()}>
             Send a new code
           </button>
-          <button className="pt-btn line" type="button" onClick={() => setSent(null)}>
+          <button
+            className="pt-btn line"
+            type="button"
+            onClick={() => {
+              setSent(null);
+              setErr('');
+            }}
+          >
             Fix my number
           </button>
         </div>
@@ -231,82 +301,56 @@ export function Join() {
     );
 
   return (
-    <Page title="Ask to join" back={{ to: '/portal/me', label: 'Sign in' }}>
-      <p className="pt-lede">Drive for FX4 but not on the list? Send your name and cell. We text a code to check the number, then Daniel or David OKs you. No password.</p>
+    <Page title="Sign in" kicker="FX4 team portal">
+      <p className="pt-lede">Type your cell number and we’ll text you a code. No password, and you only do it once on this phone.</p>
       {live && !m.ready.sms && (
         <p className="pt-err" role="note">
           Text codes aren’t switched on yet. Call the office.
         </p>
       )}
+      {!live && (
+        <p className="pt-demo-code" role="note">
+          <b>Demo:</b> a sample driver’s number, like (503) 555-0101, signs straight in. Any other number asks to join.
+        </p>
+      )}
       <form className="pt-card pt-form" onSubmit={send} noValidate>
-        <label htmlFor="pt-jname">Your name</label>
-        <input id="pt-jname" autoComplete="name" value={name} onChange={(e) => { setName(e.target.value); setErr(''); }} />
-        <label htmlFor="pt-jphone">Your cell number</label>
-        <input id="pt-jphone" type="tel" inputMode="tel" autoComplete="tel-national" placeholder="(503) 555-0101" value={phone} onChange={(e) => { setPhone(e.target.value); setErr(''); }} />
-        <label className="pt-check">
-          <input type="checkbox" checked={listed} onChange={(e) => setListed(e.target.checked)} />
-          Show my number to the rest of the FX4 team
-        </label>
-        {err && (
-          <p className="pt-err" role="alert">
-            {err}
-          </p>
-        )}
+        <label htmlFor="pt-phone">Your cell number</label>
+        <input
+          id="pt-phone"
+          type="tel"
+          inputMode="tel"
+          autoComplete="tel-national"
+          placeholder="(503) 555-0101"
+          value={phone}
+          onChange={(e) => {
+            setPhone(e.target.value);
+            setErr('');
+          }}
+          aria-invalid={!!err}
+          aria-describedby={err ? 'pt-signin-err' : undefined}
+        />
+        {problem}
         <button className="pt-btn block" type="submit" disabled={busy}>
           {busy ? 'Sending…' : 'Text me the code'}
         </button>
       </form>
+      <p className="pt-fine">New to the portal? Same steps. After the code, you add your name and the office OKs you.</p>
       <p className="pt-fine">
         The code goes only to the number you type, and only when you ask. Message and data rates may apply. <Link to="/privacy">Privacy and texts</Link>
+      </p>
+      <p className="pt-fine">
+        New number, or stuck? Call the office at <a href={OFFICE.tel}>{OFFICE.phone}</a>.
       </p>
     </Page>
   );
 }
 
-// Sign in on this phone: pick your name, then type the code texted to the number the office
-// has for you. Once per phone, no password. In the demo nothing is texted: the code shows on
-// screen. Daniel and David sign in on the office side instead.
-const newCode = () => String(Math.floor(100000 + Math.random() * 900000));
-const masked = (last2: string) => `(•••) •••-••${last2}`;
-const last2Of = (p: { phone?: string; last2?: string }) => p.last2 ?? p.phone?.replace(/\D/g, '').slice(-2) ?? '';
-
+// Who's signed in on this phone, and signing out. A phone that isn't signed in gets the sign-in.
 export function WhoAmI() {
   const s = usePortal();
   const m = useMeta();
   const live = m.mode === 'live';
-  const nav = useNavigate();
-  const loc = useLocation();
-  const after = backTo(loc.state);
-  const [pick, setPick] = useState<string | null>(null);
-  const [code, setCode] = useState('');
-  const [entry, setEntry] = useState('');
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
   const me = personOf(s, s.me);
-  const person = personOf(s, pick);
-  const canText = person && !person.noPhone && (live ? !!person.last2 : !!person.phone);
-
-  const choose = (id: string) => {
-    setPick(id);
-    setEntry('');
-    setErr('');
-    setSent(false);
-    if (!live) setCode(newCode());
-  };
-  // Live: a code goes out only when the driver taps for one, so a mis-tap never texts anyone.
-  const sendCode = async (id: string) => {
-    setBusy(true);
-    setErr('');
-    const r = await actions.sendCode(id);
-    setBusy(false);
-    if (r.ok) {
-      setSent(true);
-      setEntry('');
-    } else setErr(r.error);
-  };
-
-  if (live && m.session.kind === 'pending') return <Waiting name={m.session.name} />;
 
   if (live && m.session.kind === 'office')
     return (
@@ -325,171 +369,25 @@ export function WhoAmI() {
       </Page>
     );
 
-  if (person?.role === 'owner' || (person && !canText))
-    return (
-      <Page title="Sign in" back={{ to: '/portal', label: 'Home' }}>
-        <div className="pt-card">
-          <p>
-            <b>{person.name}</b> {person.role === 'owner' ? 'signs in on the office side, with an office login.' : 'has no phone number on file yet, so the text code can’t be sent.'}
-          </p>
-          <p className="pt-fine">Not on the list, or your number changed? Call the office at <a href={OFFICE.tel}>{OFFICE.phone}</a>.</p>
-          <button className="pt-btn line block" type="button" onClick={() => setPick(null)}>
-            Pick a different name
-          </button>
-        </div>
-      </Page>
-    );
-
-  if (person && canText) {
-    const submit = async (e: FormEvent) => {
-      e.preventDefault();
-      if (entry.length < 6) return setErr('Type all 6 numbers.');
-      if (!live) {
-        if (entry !== code) return setErr('That code doesn’t match. Check the text, or send a new code.');
-        actions.setMe(person.id);
-        return nav(after);
-      }
-      setBusy(true);
-      const r = await actions.checkCode(person.id, entry);
-      setBusy(false);
-      if (!r.ok) return setErr(r.error);
-      nav(after);
-    };
-    if (live && !sent)
-      return (
-        <Page title="Check it’s you" back={{ to: '/portal', label: 'Home' }}>
-          <p className="pt-lede">
-            We’ll text a 6-digit code to <b className="mono pt-nowrap">{masked(last2Of(person))}</b>, the number the office has for {person.name}. You only do this once on this phone.
-          </p>
-          {err && (
-            <p className="pt-err" role="alert">
-              {err}
-            </p>
-          )}
-          <button className="pt-btn block" type="button" disabled={busy} onClick={() => void sendCode(person.id)}>
-            {busy ? 'Sending…' : 'Text me the code'}
-          </button>
-          <button className="pt-btn line block" type="button" onClick={() => setPick(null)}>
-            Not {person.name}?
-          </button>
-          <p className="pt-fine">
-            Wrong number? Call the office at <a href={OFFICE.tel}>{OFFICE.phone}</a>. Codes come only when you ask for one. Message and data rates may apply.
-          </p>
-        </Page>
-      );
-    return (
-      <Page title="Check it’s you" back={{ to: '/portal', label: 'Home' }}>
-        <p className="pt-lede">
-          We texted a 6-digit code to <b className="mono pt-nowrap">{masked(last2Of(person))}</b>, the number the office has for {person.name}. Type it here. You only do this once on this phone.
-        </p>
-        {!live && (
-          <p className="pt-demo-code" role="note">
-            <b>Demo:</b> no text is sent. The code is <span className="mono">{code}</span>.
-          </p>
-        )}
-        <form className="pt-card pt-form" onSubmit={submit} noValidate>
-          <label htmlFor="pt-code">Code from the text</label>
-          <input
-            id="pt-code"
-            className="pt-code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            value={entry}
-            onChange={(e) => {
-              setEntry(e.target.value.replace(/\D/g, '').slice(0, 6));
-              setErr('');
-            }}
-            aria-invalid={!!err}
-            aria-describedby={err ? 'pt-code-err' : undefined}
-          />
-          {err && (
-            <p className="pt-err" id="pt-code-err" role="alert">
-              {err}
-            </p>
-          )}
-          <button className="pt-btn block" type="submit" disabled={busy}>
-            {busy ? 'Checking…' : 'Sign in on this phone'}
-          </button>
-        </form>
-        <div className="pt-row2">
-          <button className="pt-btn line" type="button" disabled={busy} onClick={() => (live ? void sendCode(person.id) : choose(person.id))}>
-            Send a new code
-          </button>
-          <button className="pt-btn line" type="button" onClick={() => setPick(null)}>
-            Not {person.name}?
-          </button>
-        </div>
-        <p className="pt-fine">
-          Wrong number? Call the office at <a href={OFFICE.tel}>{OFFICE.phone}</a>. They update it, then you try again.
-          {live && ' Codes come only when you ask for one. Message and data rates may apply.'}
-        </p>
-      </Page>
-    );
-  }
-
-  const names = s.people.filter((p) => p.id !== me?.id && p.role !== 'owner' && p.active !== false && !p.pending);
+  if (!me) return <SignIn />;
 
   return (
-    <Page title={me ? 'Signed in' : 'Sign in'} back={{ to: '/portal', label: 'Home' }}>
-      {me ? (
-        <div className="pt-card">
-          <p className="pt-signed">
-            <Icon name="check" size={20} /> {me.name} is signed in on this phone.
-          </p>
-          {s.meAt && <p className="pt-fine">Checked by text code {when(s.meAt)}. It goes on the rules you sign and the problems you report.</p>}
-          <button className="pt-btn line block" type="button" onClick={() => void actions.signOut()}>
-            Sign out of this phone
-          </button>
-        </div>
-      ) : names.length ? (
-        <p className="pt-lede">Pick your name, then type the code we text you. Once per phone, no password. It goes on the rules you sign and the problems you report.</p>
-      ) : (
-        <p className="pt-lede">Nobody is on the list yet. Ask to join with your name and cell number: we text a code to check it, then the office OKs you.</p>
-      )}
-      {live && !m.ready.sms && !me && (
-        <p className="pt-err" role="note">
-          Text codes aren’t switched on yet. Call the office.
+    <Page title="Signed in" back={{ to: '/portal', label: 'Home' }}>
+      <div className="pt-card">
+        <p className="pt-signed">
+          <Icon name="check" size={20} /> {me.name} is signed in on this phone.
         </p>
-      )}
-      {err && !person && (
-        <p className="pt-err" role="alert">
-          {err}
-        </p>
-      )}
-      {!(live && me) && (
-        <>
-          {me && <h2 className="pt-h2">Someone else using this phone?</h2>}
-          <ul className="pt-names">
-            {names.map((p) => (
-              <li key={p.id}>
-                <button type="button" onClick={() => choose(p.id)}>
-                  <span>
-                    <b>{p.name}</b> {p.sample && <Sample />}
-                    <small>{p.title}</small>
-                  </span>
-                  <Icon name="chevron" size={20} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {live && me && <p className="pt-fine">Someone else using this phone? Sign out first, then they sign in with their own code.</p>}
-      {!(live && me) && (
-        <Link className={names.length ? 'pt-btn line block' : 'pt-btn block'} to="/portal/join" state={loc.state}>
-          Not on the list? Ask to join
-        </Link>
-      )}
-      {me && (
-        <>
-          <h2 className="pt-h2">Help</h2>
-          <TourButton who="driver" label="Show me how again" sub="The 2-minute practice run. Nothing you tap is real." />
-          <Link className="pt-btn line block" to="/portal/start">
-            <Icon name="flag" /> Your first week
-          </Link>
-        </>
-      )}
+        {s.meAt && <p className="pt-fine">Checked by text code {when(s.meAt)}. It goes on the rules you sign and the problems you report.</p>}
+        <button className="pt-btn line block" type="button" onClick={() => void actions.signOut()}>
+          Sign out of this phone
+        </button>
+      </div>
+      <p className="pt-fine">Someone else using this phone? Sign out first, then they sign in with their own number.</p>
+      <h2 className="pt-h2">Help</h2>
+      <TourButton who="driver" label="Show me how again" sub="The 2-minute practice run. Nothing you tap is real." />
+      <Link className="pt-btn line block" to="/portal/start">
+        <Icon name="flag" /> Your first week
+      </Link>
       <p className="pt-fine">
         New number, or stuck? Call the office at <a href={OFFICE.tel}>{OFFICE.phone}</a>.
       </p>
@@ -563,10 +461,8 @@ export function Home() {
   const s = usePortal();
   const m = useMeta();
   const live = m.mode === 'live';
-  const pending = live && m.session.kind === 'pending';
   const office = live && m.session.kind === 'office';
   const me = personOf(s, s.me);
-  const stranger = !me && !pending && !office;
   const sign = me ? toSign(s, me.id) : [];
   const news = unseenPosts(s);
   const [welcome, welcomed] = useWelcome(me?.id, live && !m.practice);
@@ -574,32 +470,8 @@ export function Home() {
   const hits = useMemo(() => search(q, s), [q, s]);
   return (
     <Page title={me ? `Hi, ${me.sample ? me.name : me.name.split(' ')[0]}` : 'FX4 Team'} kicker="FX4 team portal">
-      {stranger && (
-        <section className="pt-card pt-welcome" aria-labelledby="pt-welcome-h">
-          <h2 id="pt-welcome-h">First time here?</h2>
-          <p>Sign in once on this phone with a code we text you. No password. Not on the list yet? You can ask to join.</p>
-          <Link className="pt-btn red block" to="/portal/me">
-            Sign in or ask to join
-          </Link>
-          <TourButton who="driver" label="Take the 2-minute tour first" sub="A practice run. Nothing you tap is real." className="pt-alert tour-cta quiet" />
-          <Link className="pt-welcome-more" to="/portal/start">
-            What new drivers ask in their first week
-          </Link>
-        </section>
-      )}
-
-      {(pending || sign.length > 0 || news.length > 0) && (
+      {(sign.length > 0 || news.length > 0) && (
         <div className="pt-alerts">
-          {pending && (
-            <Link className="pt-alert" to="/portal/me">
-              <Icon name="users" />
-              <span>
-                <b>Waiting for the office’s OK</b>
-                <small>Guides work now. Tap to check.</small>
-              </span>
-              <Icon name="chevron" size={20} />
-            </Link>
-          )}
           {sign.length > 0 && (
             <Link className="pt-alert red" to="/portal/rules">
               <Icon name="shield" />
@@ -638,8 +510,6 @@ export function Home() {
           </button>
         </section>
       )}
-
-      {pending && <TourButton who="driver" label="While you wait: take the 2-minute tour" sub="A practice run. Nothing you tap is real." />}
 
       <div className="pt-big">
         {BIG.map((b) => (
@@ -685,7 +555,7 @@ export function Home() {
         </div>
       )}
 
-      {!stranger && !office && !welcome && (
+      {me && !office && !welcome && (
         <div className="pt-row2">
           <Link className="pt-btn line" to="/portal/start">
             <Icon name="flag" /> Your first week

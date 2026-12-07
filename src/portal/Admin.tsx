@@ -124,7 +124,7 @@ const cls = (status: string) => `pt-status s-${status.replace(/\s/g, '').toLower
 // The link drivers need, and a ready message to send it with. Opening the text app sends nothing:
 // Daniel or David picks the people and taps send themselves.
 const PORTAL_LINK = `${SITE_URL.replace(/\/$/, '')}/portal`;
-const INVITE = `Here’s the FX4 team portal: ${PORTAL_LINK} Open it, tap “Sign in or ask to join”, then “Ask to join”. You’ll get a text code. No password.`;
+const INVITE = `Here’s the FX4 team portal: ${PORTAL_LINK} Open it and type your cell number. You’ll get a text code. No password. New to it? Add your name, and we’ll OK you.`;
 
 function ShareLink() {
   const [copied, setCopied] = useState<'yes' | 'no' | ''>('');
@@ -194,7 +194,7 @@ function Setup() {
       id: 'link',
       done: drivers.length > 0,
       title: 'Send drivers the link',
-      text: 'They open it, ask to join and show up on your Team list.',
+      text: 'They sign in with their cell number. Anyone you haven’t added shows up on your Team list.',
       action: <ShareLink />,
     },
     {
@@ -996,7 +996,7 @@ export function People() {
       {s.people.filter((p) => p.role === 'driver' && !p.sample).length === 0 && (
         <section className="pt-card" aria-labelledby="pt-nodrivers">
           <h2 id="pt-nodrivers">No drivers yet</h2>
-          <p className="pt-fine">Text your drivers this link. They tap Ask to join, and they show up here for your OK.</p>
+          <p className="pt-fine">Text your drivers this link. They sign in with their cell number and show up here for your OK.</p>
           <ShareLink />
         </section>
       )}

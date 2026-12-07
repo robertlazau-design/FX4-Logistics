@@ -26,7 +26,7 @@ export const START_STEPS: StartStep[] = [
   {
     id: 'name',
     title: 'Sign in on your phone',
-    text: 'Pick your name and type the code we text you. Once per phone, no password. It goes on the rules you sign and the problems you report.',
+    text: 'Type your cell number and the code we text you. Once per phone, no password. It goes on the rules you sign and the problems you report.',
     to: { href: '/portal/me', label: 'Sign in' },
     done: (s) => !!s.me,
   },

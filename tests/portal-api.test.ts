@@ -52,14 +52,19 @@ async function office(email = 'daniel@fx4logistics.com') {
   expect(r.status).toBe(200);
   return cookieOf(r);
 }
+const phoneOf = new Map<string, string>();
 async function addDriver(o: string, name = 'Sam Driver', phone = '(503) 555-0101', listed = false) {
   const r = await post('person-save', { name, role: 'driver', title: 'Class A driver', phone, listed }, o);
   expect(r.status).toBe(200);
-  return ((await r.json()) as { id: string }).id;
+  const id = ((await r.json()) as { id: string }).id;
+  phoneOf.set(id, phone);
+  return id;
 }
-async function driver(person: string) {
-  expect((await post('code-send', { person })).status).toBe(200);
-  const r = await post('code-check', { person, code: '123456' });
+// Signs a phone in with the number the office has for that person (a person id or a number).
+async function driver(who = '(503) 555-0101') {
+  const phone = phoneOf.get(who) ?? who;
+  expect((await post('code-send', { phone })).status).toBe(200);
+  const r = await post('code-check', { phone, code: '123456' });
   expect(r.status).toBe(200);
   return cookieOf(r);
 }
@@ -102,45 +107,68 @@ describe('office sign-in', () => {
 });
 
 describe('driver sign-in', () => {
-  it('texts a code, checks it and remembers the phone', async () => {
+  it('shows a signed-out phone nothing: no names, units, rules or answers', async () => {
     const o = await office();
-    const sam = await addDriver(o);
+    await addDriver(o);
+    await addUnit(o);
+    expect((await post('answer', { key: 'guide.accident', mode: 'keep' }, o)).status).toBe(200);
     const open = await state();
     expect(open.session.kind).toBe('none');
-    expect(open.state.people).toEqual([{ id: sam, name: 'Sam Driver', role: 'driver', title: 'Class A driver', listed: false, last2: '01' }]);
-    expect(open.state.units).toEqual([]);
-
-    expect((await post('code-send', { person: sam })).status).toBe(200);
+    expect(open.state).toMatchObject({ me: null, people: [], units: [], rules: [], posts: [], reports: [], answers: {} });
+  });
+  it('signs in by cell number: texts a code, checks it and remembers the phone', async () => {
+    const o = await office();
+    const sam = await addDriver(o);
+    const sent = await post('code-send', { phone: '503.555.0101' });
+    expect(sent.status).toBe(200);
+    expect(await sent.json()).toEqual({ ok: true, last2: '01' });
     expect(texts).toEqual(['+15035550101']);
-    expect((await post('code-check', { person: sam, code: '000000' })).status).toBe(400);
-    const c = cookieOf(await post('code-check', { person: sam, code: '123456' }));
+    expect((await post('code-check', { phone: '(503) 555-0101', code: '000000' })).status).toBe(400);
+    const r = await post('code-check', { phone: '(503) 555-0101', code: '123456' });
+    expect(await r.json()).toEqual({ ok: true, waiting: false });
+    const c = cookieOf(r);
     expect(c).toMatch(/^__Host-fx4p=/);
     const s = await state(c);
     expect(s.session).toEqual({ kind: 'driver', person: sam });
     expect(s.state.me).toBe(sam);
   });
-  it('limits how many codes go to one name', async () => {
-    const sam = await addDriver(await office());
-    for (let i = 0; i < 3; i++) expect((await post('code-send', { person: sam })).status).toBe(200);
-    expect((await post('code-send', { person: sam })).status).toBe(429);
+  it('answers the same for a number on the list and one that isn’t', async () => {
+    await addDriver(await office());
+    const on = await post('code-send', { phone: '(503) 555-0101' });
+    const off = await post('code-send', { phone: '(503) 555-0177' });
+    expect([on.status, off.status]).toEqual([200, 200]);
+    expect(Object.keys(await on.json())).toEqual(Object.keys(await off.json()));
+  });
+  it('sends the office’s own numbers to the office side', async () => {
+    const o = await office();
+    expect((await post('person-save', { name: 'Daniel', role: 'owner', title: 'Owner', phone: '(503) 555-0150', listed: true }, o)).status).toBe(200);
+    expect((await post('code-send', { phone: '(503) 555-0150' })).status).toBe(200);
+    const r = await post('code-check', { phone: '(503) 555-0150', code: '123456' });
+    expect(r.status).toBe(400);
+    expect(((await r.json()) as { error: string }).error).toMatch(/office side/);
+  });
+  it('limits how many codes go to one number', async () => {
+    await addDriver(await office());
+    for (let i = 0; i < 3; i++) expect((await post('code-send', { phone: '(503) 555-0101' })).status).toBe(200);
+    expect((await post('code-send', { phone: '(503) 555-0101' })).status).toBe(429);
     now += 16 * 60_000;
-    expect((await post('code-send', { person: sam })).status).toBe(200);
+    expect((await post('code-send', { phone: '(503) 555-0101' })).status).toBe(200);
   });
   it('switching a phone off signs it out', async () => {
     const o = await office();
     const sam = await addDriver(o);
-    const c = await driver(sam);
+    const c = await driver();
     expect((await state(o)).state.devices).toHaveLength(1);
     expect((await post('phone-off', { person: sam }, o)).status).toBe(200);
     expect((await state(c)).session.kind).toBe('none');
   });
-  it('leaving FX4 switches off their phones, and they drop off the sign-in list', async () => {
+  it('leaving FX4 switches off their phones, and their number no longer signs in', async () => {
     const o = await office();
     const sam = await addDriver(o);
-    const c = await driver(sam);
+    const c = await driver();
     expect((await post('person-save', { id: sam, name: 'Sam Driver', role: 'driver', title: '', phone: '(503) 555-0101', active: false }, o)).status).toBe(200);
     expect((await state(c)).session.kind).toBe('none');
-    expect((await state()).state.people).toEqual([]);
+    expect(await (await post('code-check', { phone: '(503) 555-0101', code: '123456' })).json()).toMatchObject({ needName: true });
     expect((await state(o)).state.people[0].active).toBe(false);
   });
 });
@@ -302,9 +330,14 @@ describe('units', () => {
 });
 
 describe('asking to join', () => {
-  const join = async (name = 'Ray New', phone = '(503) 555-0199', listed = false) => {
-    expect((await post('join-send', { name, phone })).status).toBe(200);
-    const r = await post('join-check', { name, phone, code: '123456', listed });
+  // A new number: the code, then their name with the pass the code check gave back.
+  const join = async (name = 'Ray New', phone = '(503) 555-0199', listed = false, headers?: Record<string, string>) => {
+    expect((await post('code-send', { phone }, '', headers)).status).toBe(200);
+    const checked = await post('code-check', { phone, code: '123456' });
+    expect(checked.status).toBe(200);
+    const c = (await checked.json()) as { needName?: boolean; pass?: string; waiting?: boolean };
+    if (!c.needName) return { cookie: cookieOf(checked), body: c as { waiting: boolean } };
+    const r = await post('join', { pass: c.pass, name, listed });
     expect(r.status).toBe(200);
     return { cookie: cookieOf(r), body: (await r.json()) as { waiting: boolean } };
   };
@@ -316,8 +349,7 @@ describe('asking to join', () => {
     expect(mails[0].subject).toContain('Ray New asked to join');
     let s = await state(cookie);
     expect(s.session).toMatchObject({ kind: 'pending', name: 'Ray New' });
-    expect(s.state.people).toEqual([]); // not on the sign-in list yet
-    expect(s.state.answers).toEqual({});
+    expect(s.state).toMatchObject({ me: null, people: [], units: [], rules: [], answers: {} }); // nothing until the office's OK
     expect((await post('report', { unit: '101', kind: 'Defect', text: 'Marker light out' }, cookie)).status).toBe(403);
     expect((await post('feedback', { guide: 'tandems', helped: true }, cookie)).status).toBe(403);
 
@@ -331,7 +363,8 @@ describe('asking to join', () => {
     s = await state(cookie); // the same phone, now in
     expect(s.session).toEqual({ kind: 'driver', person: ray.id });
     expect(s.state.me).toBe(ray.id);
-    expect((await state()).state.people.map((p) => p.name)).toEqual(['Ray New']);
+    expect(s.state.people.map((p) => p.name)).toEqual(['Ray New']);
+    expect((await state()).state.people).toEqual([]);
   });
 
   it('turning someone down switches their phone off and keeps the row', async () => {
@@ -341,14 +374,13 @@ describe('asking to join', () => {
     expect((await post('join-no', { person: ray.id }, o)).status).toBe(200);
     expect((await state(cookie)).session.kind).toBe('none');
     expect((await state(o)).state.people[0]).toMatchObject({ active: false, declined: true });
-    expect((await state()).state.people).toEqual([]);
   });
 
-  it('signs someone already on the list straight in with their number', async () => {
+  it('signs someone already on the list straight in with their number, no name asked', async () => {
     const o = await office();
     const sam = await addDriver(o, 'Sam Driver', '(503) 555-0101');
     const { cookie, body } = await join('Sam D', '503-555-0101');
-    expect(body.waiting).toBe(false);
+    expect(body).toEqual({ ok: true, waiting: false });
     expect((await state(cookie)).session).toEqual({ kind: 'driver', person: sam });
     expect((await state(o)).state.people).toHaveLength(1); // no second Sam
     expect(mails).toHaveLength(0);
@@ -362,24 +394,39 @@ describe('asking to join', () => {
     expect((await state(await office())).state.people).toHaveLength(1);
   });
 
-  it('checks the code and limits the texts', async () => {
-    expect((await post('join-send', { name: 'R', phone: '(503) 555-0199' })).status).toBe(400); // name too short
-    expect((await post('join-send', { name: 'Ray', phone: '555-0199' })).status).toBe(400);
-    for (let i = 0; i < 3; i++) expect((await post('join-send', { name: 'Ray', phone: '(503) 555-0199' })).status).toBe(200);
-    expect((await post('join-send', { name: 'Ray', phone: '(503) 555-0199' })).status).toBe(429);
-    expect((await post('join-check', { name: 'Ray', phone: '(503) 555-0199', code: '000000' })).status).toBe(400);
+  it('checks the code, the name and the pass, and limits the texts', async () => {
+    expect((await post('code-send', { phone: '555-0199' })).status).toBe(400);
+    for (let i = 0; i < 3; i++) expect((await post('code-send', { phone: '(503) 555-0199' })).status).toBe(200);
+    expect((await post('code-send', { phone: '(503) 555-0199' })).status).toBe(429);
+    expect((await post('code-check', { phone: '(503) 555-0199', code: '000000' })).status).toBe(400);
+    const { pass } = (await (await post('code-check', { phone: '(503) 555-0199', code: '123456' })).json()) as { pass: string };
+    expect((await post('join', { pass, name: 'R' })).status).toBe(400); // name too short
+    expect((await post('join', { pass: 'made-up-pass-1234', name: 'Ray New' })).status).toBe(400);
+    const checked = await post('code-check', { phone: '(503) 555-0199', code: '123456' });
+    expect(checked.headers.get('set-cookie')).toBeNull(); // not on the list: no sign-in until the name is in
+    now += 21 * 60_000;
+    expect((await post('join', { pass, name: 'Ray New' })).status).toBe(400); // the pass ran out
     expect((await state(await office())).state.people).toEqual([]);
+  });
+  it('a session cookie can’t stand in for the pass', async () => {
+    const o = await office();
+    await addDriver(o);
+    const c = await driver();
+    const forged = c.split('=').slice(1).join('=');
+    expect((await post('join', { pass: forged, name: 'Ray New' })).status).toBe(400);
   });
 
   it('caps how many join texts go out in total, from any network', async () => {
     const from = (i: number) => ({ 'x-fx4-portal': '1', 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${i}` });
     const phone = (i: number) => `(503) 555-${String(1000 + i)}`;
-    for (let i = 0; i < 30; i++) expect((await post('join-send', { name: 'Ray', phone: phone(i) }, '', from(i))).status).toBe(200);
-    const r = await post('join-send', { name: 'Ray', phone: phone(30) }, '', from(30));
+    for (let i = 0; i < 30; i++) expect((await post('code-send', { phone: phone(i) }, '', from(i))).status).toBe(200);
+    const r = await post('code-send', { phone: phone(30) }, '', from(30));
     expect(r.status).toBe(429);
-    expect(((await r.json()) as { error: string }).error).toMatch(/Lots of people/);
+    expect(((await r.json()) as { error: string }).error).toMatch(/Lots of codes/);
+    await addDriver(await office(), 'Sam Driver', '(503) 555-0101');
+    expect((await post('code-send', { phone: '(503) 555-0101' }, '', from(99))).status).toBe(200); // drivers on the list still get theirs
     now += 61 * 60_000;
-    expect((await post('join-send', { name: 'Ray', phone: phone(31) }, '', from(31))).status).toBe(200);
+    expect((await post('code-send', { phone: phone(31) }, '', from(31))).status).toBe(200);
   });
 
   it('keeps a name on one line, in the list and in the email', async () => {
@@ -388,16 +435,17 @@ describe('asking to join', () => {
     const ray = (await state(await office())).state.people[0];
     expect(ray.name).toBe('Ray Bcc: someone@example.com New');
     expect(mails[0].subject).not.toMatch(/[\r\n\t]/);
-    expect((await post('join-send', { name: '\n\n\n', phone: '(503) 555-0197' })).status).toBe(400);
+    await post('code-send', { phone: '(503) 555-0197' });
+    const { pass } = (await (await post('code-check', { phone: '(503) 555-0197', code: '123456' })).json()) as { pass: string };
+    expect((await post('join', { pass, name: '\n\n\n' })).status).toBe(400);
   });
 
   it('caps how many can wait at once', async () => {
-    for (let i = 0; i < 25; i++) {
-      const phone = `(503) 555-${String(1000 + i)}`;
-      expect((await post('join-send', { name: `Person ${i}`, phone }, '', { 'x-fx4-portal': '1', 'content-type': 'application/json', 'x-forwarded-for': `10.0.0.${i}` })).status).toBe(200);
-      expect((await post('join-check', { name: `Person ${i}`, phone, code: '123456' })).status).toBe(200);
-    }
-    expect((await post('join-send', { name: 'One more', phone: '(503) 555-2000' })).status).toBe(429);
+    for (let i = 0; i < 25; i++) await join(`Person ${i}`, `(503) 555-${String(1000 + i)}`, false, { 'x-fx4-portal': '1', 'content-type': 'application/json', 'x-forwarded-for': `10.0.0.${i}` });
+    expect((await post('code-send', { phone: '(503) 555-2000' })).status).toBe(200);
+    const { pass } = (await (await post('code-check', { phone: '(503) 555-2000', code: '123456' })).json()) as { pass: string };
+    const r = await post('join', { pass, name: 'One more' });
+    expect(r.status).toBe(429);
   });
 });
 

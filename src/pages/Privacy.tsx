@@ -25,8 +25,9 @@ export default function Privacy() {
           <p>The FX4 team portal is for FX4’s own drivers and office. It isn’t open to the public. It keeps:</p>
           <ul>
             <li>
-              Each team member’s name, job title and cell number. A driver who isn’t on the list yet can ask to join with their name and cell number; the office OKs or turns down each
-              request, and the request is kept either way. A cell number shows to the rest of the team only if that person agreed.
+              Each team member’s name, job title and cell number. A driver who isn’t on the list yet signs in the same way and adds their name; the office OKs or turns down each
+              request, and the request is kept either way. Until the office OKs someone, the portal shows them only a waiting screen. A cell number shows to the rest of the team
+              only if that person agreed.
             </li>
             <li>Which phones are signed in, and when, so the office can switch a phone off.</li>
             <li>Sign-offs on FX4’s rules: who signed which version, and when.</li>
@@ -43,8 +44,8 @@ export default function Privacy() {
 
           <h2>Sign-in texts</h2>
           <p>
-            A driver signs in to the portal once per phone with a 6-digit code texted to the cell number the office has for them, or, when asking to join, to the number they type. A
-            code is sent only when the driver asks for one on the sign-in screen, and it’s the only text the portal sends. Message and data rates may apply. To stop the texts, or to
+            A driver signs in to the portal once per phone with a 6-digit code texted to the cell number they type on the sign-in screen. A code is sent only when the driver asks
+            for one there, and it’s the only text the portal sends. Message and data rates may apply. To stop the texts, or to
             change the number, call the office.
           </p>
 
