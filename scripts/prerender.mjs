@@ -48,13 +48,15 @@ const renderPage = (pagePath, meta, { notFound = false } = {}) => {
       head.push(`<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`);
     }
   }
+  // Function replacements, so a "$" in the text (driver pay: "$2,000") is never read as a
+  // replacement pattern like $2.
   return template
-    .replace(/<title>[^<]*<\/title>/, `<title>${esc(meta.title)}</title>`)
-    .replace(/(<meta name="description" content=")[^"]*(")/, `$1${esc(meta.description)}$2`)
-    .replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${esc(meta.title)}$2`)
-    .replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${esc(meta.description)}$2`)
-    .replace('<!--page-head-->', head.join('\n    '))
-    .replace('<div id="root"></div>', `<div id="root">${body}</div>`);
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${esc(meta.title)}</title>`)
+    .replace(/(<meta name="description" content=")[^"]*(")/, (_, a, b) => `${a}${esc(meta.description)}${b}`)
+    .replace(/(<meta property="og:title" content=")[^"]*(")/, (_, a, b) => `${a}${esc(meta.title)}${b}`)
+    .replace(/(<meta property="og:description" content=")[^"]*(")/, (_, a, b) => `${a}${esc(meta.description)}${b}`)
+    .replace('<!--page-head-->', () => head.join('\n    '))
+    .replace('<div id="root"></div>', () => `<div id="root">${body}</div>`);
 };
 
 for (const pagePath of ALL_PATHS) {

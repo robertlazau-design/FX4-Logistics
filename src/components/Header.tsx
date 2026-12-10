@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { DRAFT, BUSINESS } from '../data/business';
+import { DRAFT, BUSINESS, DRIVERS } from '../data/business';
 import { NAV } from '../data/pages';
 import { PhoneIcon } from './Graphics';
 import { FX4Mark } from './Logo';
@@ -8,6 +8,8 @@ import { FX4Mark } from './Logo';
 export default function Header() {
   const { pathname } = useLocation();
   const listRef = useRef<HTMLUListElement>(null);
+  // "Now hiring" in the top bar on every page but Driver Jobs itself.
+  const hire = DRIVERS.hiring && pathname !== '/driver-jobs';
   // On phones the menu scrolls sideways: keep the current page's item in view.
   useEffect(() => {
     const ul = listRef.current;
@@ -34,12 +36,18 @@ export default function Header() {
 
       <div className="topbar">
         <div className="wrap">
-          <span>
+          {/* On phones the hiring link takes the address's place (it's in the footer and on Contact). */}
+          <span className={hire ? 'hide-sm' : undefined}>
             {BUSINESS.street} · {BUSINESS.city}, {BUSINESS.region} {BUSINESS.zip}
           </span>
           <span className="hide-sm">
             Office: {BUSINESS.days} {BUSINESS.hours}
           </span>
+          {hire && (
+            <Link className="hire" to="/driver-jobs">
+              Now hiring Class A CDL drivers <span aria-hidden="true">›</span>
+            </Link>
+          )}
           <span className="mono">
             USDOT {BUSINESS.usdot} · MC {BUSINESS.mc}
           </span>

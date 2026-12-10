@@ -1,19 +1,23 @@
 // Titles, descriptions and structured data for every page. scripts/prerender.mjs bakes them into
 // each page's HTML at build time. In draft mode the pages get noindex and no canonical, because
 // the site isn't live at its own address yet.
-import type { DayOfWeek, Graph, LocalBusiness, Offer, Service, State, Thing, WebSite } from 'schema-dts';
-import { BUSINESS, DRAFT, STATES, TRAILERS, WAREHOUSE } from './data/business';
+import type { DayOfWeek, Graph, JobPosting, LocalBusiness, Offer, Service, State, Thing, WebSite } from 'schema-dts';
+import { BUSINESS, DRAFT, DRIVERS, HAULS, LANES, SAFETY, STATES, TRAILERS, WAREHOUSE } from './data/business';
 import { NAV } from './data/pages';
 
 export const SITE_URL = 'https://www.fx4logistics.com';
 
 export type PageMeta = { title: string; description: string };
 
+// Driver hiring (Robert, Dec 10, 2026: push for more drivers to apply). The Driver Jobs title and
+// description aim at what drivers around Portland search for (Semrush and Ubersuggest, Dec 2026:
+// "cdl jobs portland oregon" ~170 a month, "cdl jobs portland" ~140, "flatbed driver jobs" ~260
+// nationally) and lead with what makes them click: pay and home time. Home mentions the hiring too.
 export const PAGE_META: Record<string, PageMeta> = {
   '/': {
     title: 'FX4 Logistics | Flatbed, Dry Van & Warehousing | Wood Village, OR',
     description:
-      'Locally owned flatbed, step deck and dry van carrier with warehouse storage in Wood Village, Oregon, off I-84 exit 16. Call (971) 380-0602 for a quote.',
+      'Locally owned flatbed, step deck and dry van carrier with warehouse storage in Wood Village, Oregon, off I-84 exit 16. Now hiring Class A CDL drivers.',
   },
   '/trucking': {
     title: 'Flatbed, Step Deck & Dry Van Trucking | FX4 Logistics',
@@ -36,9 +40,8 @@ export const PAGE_META: Record<string, PageMeta> = {
       'Trucking from Wood Village, Oregon across Oregon, Washington, California and the Mountain West, plus local service around the Portland metro.',
   },
   '/driver-jobs': {
-    title: 'Class A CDL Driver Jobs | FX4 Logistics, Wood Village, OR',
-    description:
-      'FX4 Logistics is hiring Class A CDL drivers in Wood Village, Oregon. Our own equipment, kept up by our own shop. Apply online or call (971) 380-0602.',
+    title: 'Class A CDL Driver Jobs near Portland, OR | FX4 Logistics',
+    description: `Now hiring Class A CDL drivers near Portland: ${DRIVERS.payMile} (${DRIVERS.payWeek}), home on weekends. Flatbed, step deck and dry van. Apply online.`,
   },
   '/contact': {
     title: 'Request a Quote | FX4 Logistics',
@@ -144,7 +147,8 @@ const business: LocalBusiness = {
   name: BUSINESS.name,
   legalName: BUSINESS.name,
   alternateName: 'FX4 Logistics',
-  description: PAGE_META['/'].description,
+  // What the company is, kept apart from the Home description (which also mentions hiring).
+  description: 'Locally owned flatbed, step deck and dry van carrier with warehouse storage in Wood Village, Oregon, off I-84 exit 16.',
   url: `${SITE_URL}/`,
   logo: { '@type': 'ImageObject', url: `${SITE_URL}/apple-touch-icon.png`, width: '180', height: '180' },
   image: SHARE_IMAGE.url,
@@ -181,6 +185,61 @@ const business: LocalBusiness = {
   ],
 };
 
+// The driver job, for Google's job listings (the jobs box Google shows for searches like
+// "cdl jobs portland oregon"). Google's rules: only on the page that shows the job, nothing the
+// page doesn't say, and taken down once the job is filled (DRIVERS.hiring in business.ts).
+// Left out until Daniel answers: employment type (company driver, W-2 or 1099), experience,
+// benefits. Add them here and on the page together.
+const trailers = TRAILERS.filter((t) => t !== 'Not sure').map((t) => t.toLowerCase());
+const trailerText = `${trailers.slice(0, -1).join(', ')} and ${trailers[trailers.length - 1]}`;
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const jobDescription = [
+  `<p>${esc(BUSINESS.shortName)} is hiring Class A CDL drivers to run our own ${trailerText} trailers out of ${esc(BUSINESS.city)}, Oregon, right off I-84 at exit 16, near Portland and Gresham.</p>`,
+  '<ul>',
+  `<li>Pay: ${esc(DRIVERS.payMile)}, ${esc(DRIVERS.payWeek)}</li>`,
+  `<li>${esc(DRIVERS.home)}</li>`,
+  `<li>Freight: ${esc(HAULS.join(', ').toLowerCase())}</li>`,
+  `<li>Regular lanes: ${esc(LANES.join('; '))}</li>`,
+  `<li>Our trucks and trailers are kept up by our sister company, ${esc(BUSINESS.sister)}, a heavy truck and trailer repair shop at the same address</li>`,
+  `<li>No crashes and no driver out-of-service orders in ${SAFETY.inspections} roadside inspections over the last two years. Source: ${esc(SAFETY.source)}</li>`,
+  '</ul>',
+  `<p>Requirement: a Class A CDL. Apply online or call ${BUSINESS.phoneDisplay}.</p>`,
+].join('');
+
+const jobPosting: JobPosting = {
+  '@type': 'JobPosting',
+  '@id': `${SITE_URL}/driver-jobs#job`,
+  title: DRIVERS.title,
+  description: jobDescription,
+  datePosted: DRIVERS.posted,
+  url: canonicalUrl('/driver-jobs'),
+  // O*NET-SOC: Heavy and Tractor-Trailer Truck Drivers.
+  occupationalCategory: '53-3032.00',
+  hiringOrganization: {
+    '@type': 'LocalBusiness',
+    '@id': BUSINESS_ID,
+    name: BUSINESS.name,
+    sameAs: `${SITE_URL}/`,
+    logo: `${SITE_URL}/apple-touch-icon.png`,
+  },
+  jobLocation: {
+    '@type': 'Place',
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: BUSINESS.street,
+      addressLocality: BUSINESS.city,
+      addressRegion: BUSINESS.region,
+      postalCode: BUSINESS.zip,
+      addressCountry: 'US',
+    },
+  },
+  baseSalary: {
+    '@type': 'MonetaryAmount',
+    currency: 'USD',
+    value: { '@type': 'QuantitativeValue', minValue: DRIVERS.payWeekMin, maxValue: DRIVERS.payWeekMax, unitText: 'WEEK' },
+  },
+};
+
 const website: WebSite = {
   '@type': 'WebSite',
   '@id': WEBSITE_ID,
@@ -197,7 +256,7 @@ const PAGE_GRAPH: Record<string, { type: 'WebPage' | 'AboutPage' | 'ContactPage'
   '/warehousing': { type: 'WebPage', about: [storageService, warehouse] },
   '/about': { type: 'AboutPage', about: [business] },
   '/service-area': { type: 'WebPage', about: [] },
-  '/driver-jobs': { type: 'WebPage', about: [] },
+  '/driver-jobs': { type: 'WebPage', about: DRIVERS.hiring ? [jobPosting] : [] },
   '/contact': { type: 'ContactPage', about: [business] },
   '/privacy': { type: 'WebPage', about: [] },
 };

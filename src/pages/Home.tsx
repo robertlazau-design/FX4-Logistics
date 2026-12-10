@@ -13,7 +13,7 @@ const SIGNS = [
   { exit: 1, to: '/trucking', title: 'Trucking', text: 'Flatbed, step deck and dry van, on our own trucks with our own drivers.', go: 'See our trailers' },
   { exit: 2, to: '/warehousing', title: 'Warehousing', text: 'Store it with us until you need it, then we truck it out.', go: 'See the warehouse' },
   { exit: 3, to: '/service-area', title: 'Service Area', text: 'Portland roots, with trucks running across the western states.', go: 'See where we run' },
-  { exit: 4, to: '/driver-jobs', title: 'Driver Jobs', text: 'Now hiring Class A CDL drivers to run our own equipment.', go: 'See the job' },
+  { exit: 4, to: '/driver-jobs', title: 'Driver Jobs', text: 'Now hiring Class A CDL drivers. Home on weekends, on our own equipment.', go: 'See pay and apply' },
 ];
 
 const STEPS = [

@@ -13,6 +13,7 @@ Live at **https://www.fx4logistics.com** (launch PR Nov 23, 2026). `DRAFT = fals
 - **Analytics:** Vercel Web Analytics (`<Analytics />` in `src/main.tsx`; it has to be switched on in the Vercel project) with the same lead events as Robert's other client sites (`src/leadEvents.ts`): Call Click and Email Click (page + where on the page), Form Sent (page + what the request was for) and Form Error. Never send names, numbers, emails or message text.
 - **IndexNow:** after a merge to main that changes the public site, `.github/workflows/indexnow.yml` runs `scripts/indexnow.py`: it waits for Vercel's deploy of that commit (the "Vercel" commit status), checks the key file is live, then sends every page in the live sitemap to IndexNow (Bing and the others that use it). Portal-only changes don't trigger it; run it by hand from the Actions tab (IndexNow, Run workflow). The key is `public/76fe6292451ecd6610d4ebb4e4a60190.txt` and is public by design: it only proves the site owns the submissions. Google doesn't use IndexNow; it reads the sitemap.
 - **Google Business Profile:** Daniel sets it up under his own Google account and adds Robert as a manager (steps in his client hub, clients.robertlazau.com/fx4-vzfw).
+- **Driver hiring (Robert, Dec 10, 2026: push for more drivers to apply).** The SEO leans toward drivers as well as shippers. Driver Jobs targets what drivers around Portland search for (Semrush and Ubersuggest, Dec 2026: "cdl jobs portland oregon" about 170 a month, "cdl jobs portland" 140, "flatbed driver jobs" 260 nationally; Google shows a jobs box on those searches, filled from job listings). So `/driver-jobs` carries a `JobPosting` (`src/seo.ts`) built from `DRIVERS` in `business.ts`, plus a job sheet and how-to-apply on the page. Google's rules: the listing says nothing the page doesn't, and it comes down when the job is filled: set `DRIVERS.hiring` to false (that also removes the "Now hiring" link in the top bar). Not on the site until Daniel answers: employment type (company driver, W-2 or 1099), experience needed, benefits; add them to the page and the `JobPosting` together. Hiring also shows in the Home description, a Home sign, the top bar (on phones it takes the address's place), a line on Trucking, the About data sheet and the footer. On Driver Jobs the phone bar's red button says "Apply to drive", and the Contact form switches its heading to "Apply to drive for FX4." when it's set to "Driver job". Measure it with the Form Sent event where the request is "Driver job" (Vercel Web Analytics).
 - `<Ph>` placeholders: none left. With `DRAFT` off the build stops if one is added.
 
 ## How Robert works
@@ -30,7 +31,7 @@ Live at **https://www.fx4logistics.com** (launch PR Nov 23, 2026). `DRAFT = fals
 - Eight pages, each its own route and prerendered file: `/` (Home), `/trucking`, `/warehousing`, `/about`, `/service-area`, `/driver-jobs`, `/contact`, and `/privacy` (footer link only). To add one: a page in `src/pages/`, a `<Route>` in `src/App.tsx`, a title and description in `PAGE_META` (`src/seo.ts`) and, for the menu, an entry in `src/data/pages.ts`.
 - Links between pages use React Router `<Link>`, so moving between pages doesn't reload; `App.tsx` scrolls to the top, updates the tab title and moves focus to the new page.
 - The quote form lives on `/contact` only. Buttons elsewhere link there with some fields filled in through router state (`quoteFor()` in `src/data/quote.ts`), never through the address bar.
-- `npm run build` builds the client, builds `src/entry-server.tsx` for the server and runs `scripts/prerender.mjs`, which writes one HTML file per page in `PAGE_META` (plus `404.html`) with its title, description and full text. Each page needs exactly one `<h1>`, and a page in `PAGE_META` without a route stops the build.
+- `npm run build` builds the client, builds `src/entry-server.tsx` for the server and runs `scripts/prerender.mjs`, which writes one HTML file per page in `PAGE_META` (plus `404.html`) with its title, description and full text. It fills them in with function replacements, so a `$` in the text (driver pay) can't be read as a pattern like `$2`. Each page needs exactly one `<h1>`, and a page in `PAGE_META` without a route stops the build.
 - `npm run lint` type-checks the site and the portal server; `npm test` runs the portal server's tests.
 - `package.json` `overrides` pin `zod` 4.6.7 and `cross-spawn` 7.1.2 (Dec 1, 2026): npm audit flagged the older ones inside `@vercel/blob`'s OIDC helper (which only reads the Vercel CLI's own config files, never visitor input). Drop them once `@vercel/blob` ships fixed versions, and run `npm audit --omit=dev` after any dependency change. `npm run dev` runs a local server (no prerender, no `/api`, so the portal runs as the demo).
 - Fonts are served from the site itself, from the Fontsource packages (`src/fonts.ts`: Latin letters only, only the weights `index.css` uses), not from Google Fonts. `scripts/prerender.mjs` preloads Zilla Slab 700 and Source Sans 3 400; if headings or body text change weight, change the preload too.
@@ -38,11 +39,11 @@ Live at **https://www.fx4logistics.com** (launch PR Nov 23, 2026). `DRAFT = fals
 
 | File | What's in it |
 | --- | --- |
-| `src/data/business.ts` | `DRAFT` switch, contact and carrier details (USDOT, MC, phone, address), safety numbers, states, hauls, form choices |
+| `src/data/business.ts` | `DRAFT` switch, contact and carrier details (USDOT, MC, phone, address), safety numbers, states, hauls, driver pay and the `hiring` switch, form choices |
 | `src/data/pages.ts` | The menu: page paths and labels in order |
 | `src/data/photos.ts` | FX4's own truck photos: file, alt text and crop for each; `srcSet()` for the full and half-size copies |
 | `src/data/quote.ts` | Quote form fields and `quoteFor()`, which other pages use to prefill the Contact form |
-| `src/seo.ts` | Titles and descriptions for every page, `SITE_URL`, the share image, and the structured data (live mode only): one connected graph per page (the page, the site, the company with its FMCSA record, the warehouse as a department, a Service on Trucking and Warehousing, breadcrumbs), typed with `schema-dts`. No prices, reviews or ratings in it until they're real |
+| `src/seo.ts` | Titles and descriptions for every page, `SITE_URL`, the share image, and the structured data (live mode only): one connected graph per page (the page, the site, the company with its FMCSA record, the warehouse as a department, a Service on Trucking and Warehousing, breadcrumbs), typed with `schema-dts`; on Driver Jobs, the `JobPosting` for Google's job listings. No prices, reviews or ratings in it until they're real |
 | `src/fonts.ts` | The self-hosted brand fonts |
 | `src/leadEvents.ts` | Call, email and quote-form events for Vercel Web Analytics |
 | `src/pages/Home.tsx` | Short overview: hero with the quick quote, safety strip, one highway sign per page, call-to-delivery steps, quote band |
@@ -50,7 +51,7 @@ Live at **https://www.fx4logistics.com** (launch PR Nov 23, 2026). `DRAFT = fals
 | `src/pages/Warehousing.tsx` | Warehouse photo, facility data sheet, trucking + storage, imported freight (after customs only) |
 | `src/pages/About.tsx` | Owner's note, company data sheet, FX4's day-or-night line (Daniel's words in FX4's voice; no customer quote yet) |
 | `src/pages/ServiceArea.tsx` | States, local towns, main lanes, route map |
-| `src/pages/DriverJobs.tsx` | Why drive for FX4, pay and home time, apply button |
+| `src/pages/DriverJobs.tsx` | Why drive for FX4, pay and home time, the job sheet (everything in the `JobPosting`), how to apply, apply buttons |
 | `src/pages/Contact.tsx` | Contact box and the request-for-quote form |
 | `src/pages/Privacy.tsx` | Privacy and text messages: what the site and the portal keep, and the sign-in texts. Change it whenever what's collected changes |
 | `src/pages/NotFound.tsx` | 404 page |
