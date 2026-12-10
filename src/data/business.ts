@@ -82,9 +82,18 @@ export const WAREHOUSE = {
 };
 
 // Driver pay and home time (Nov 11 call).
+// `hiring` puts the job in Google's job listings (the JobPosting in src/seo.ts). Google's rules
+// say a filled job must come down: when FX4 stops hiring, set it to false (and update the
+// Driver Jobs page). `posted` is when the job went public: the site launch, Nov 23, 2026.
+// `payWeekMin`/`payWeekMax` are the same numbers as `payWeek`, for the job listing.
 export const DRIVERS = {
+  hiring: true,
+  posted: '2026-11-23',
+  title: 'Class A CDL truck driver',
   payMile: '$0.80–$0.90 a mile',
   payWeek: '$2,000–$3,000 a week',
+  payWeekMin: 2000,
+  payWeekMax: 3000,
   home: 'Home on weekends',
 };
 

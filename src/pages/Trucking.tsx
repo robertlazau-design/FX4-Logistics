@@ -83,6 +83,9 @@ export default function Trucking() {
               </figure>
             ))}
           </div>
+          <p className="also">
+            Want to drive one? <Link to="/driver-jobs">See our Class A CDL driver jobs</Link>
+          </p>
         </div>
       </section>
 

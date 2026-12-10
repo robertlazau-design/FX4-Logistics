@@ -32,7 +32,7 @@ export default function Footer() {
               <li><Link to="/trucking">Flatbed, step deck &amp; dry van</Link></li>
               <li><Link to="/warehousing">Warehousing &amp; storage</Link></li>
               <li><Link to="/service-area">Service area</Link></li>
-              <li><Link to="/driver-jobs">Driver jobs</Link></li>
+              <li><Link to="/driver-jobs">Class A CDL driver jobs</Link></li>
             </ul>
           </div>
           <div>

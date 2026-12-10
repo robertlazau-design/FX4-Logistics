@@ -60,10 +60,11 @@ export default function Contact() {
       <section id="contact">
         <div className="wrap contact">
           <div>
-            <p className="eyebrow">Get a quote</p>
-            <h2>Tell us about the load.</h2>
+            {/* A driver sent here from Driver Jobs sees the apply wording; the prerendered page is the quote. */}
+            <p className="eyebrow">{driver ? 'Driver jobs' : 'Get a quote'}</p>
+            <h2>{driver ? 'Apply to drive for FX4.' : 'Tell us about the load.'}</h2>
             <p>
-              Send us the details and we'll get back to you {BUSINESS.reply}. If it's urgent, just call.
+              {driver ? 'Send us your details' : 'Send us the details'} and we'll get back to you {BUSINESS.reply}. {driver ? 'Questions about the job? Just call.' : "If it's urgent, just call."}
             </p>
             <div className="info">
               <h3>{BUSINESS.name}</h3>

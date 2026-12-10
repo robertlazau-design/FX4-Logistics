@@ -1,5 +1,6 @@
 // About Us: the owner's note, the company data sheet and FX4's day-or-night line (Daniel's
 // words, in FX4's own voice). A customer quote goes here only if a real shipper or broker gives one.
+import { Link } from 'react-router-dom';
 import { BUSINESS, DRAFT, SAFETY } from '../data/business';
 import { quoteFor } from '../data/quote';
 import { PhotoTag, Shield } from '../components/Graphics';
@@ -96,6 +97,10 @@ export default function About() {
                 </dd>
                 <dt>Sister company</dt>
                 <dd>{BUSINESS.sister}, heavy truck &amp; trailer repair</dd>
+                <dt>Hiring</dt>
+                <dd>
+                  <Link to="/driver-jobs">Class A CDL drivers</Link>
+                </dd>
               </dl>
             </div>
           </div>
