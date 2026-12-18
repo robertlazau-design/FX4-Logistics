@@ -175,8 +175,16 @@ if (DRAFT) {
   fs.writeFileSync(path.join(DIST, 'robots.txt'), 'User-agent: *\nDisallow: /\n');
   console.log(`draft build: noindex on every page, robots.txt blocks crawlers, ${left.length} placeholders to fill`);
 } else {
+  // lastmod is each page's `updated` date in PAGE_META (its last real change), never the build
+  // date: search engines trust lastmod only when it moves with the content.
   const today = new Date().toISOString().slice(0, 10);
-  const urls = ALL_PATHS.map((p) => `  <url><loc>${canonicalUrl(p)}</loc><lastmod>${today}</lastmod></url>`).join('\n');
+  const urls = ALL_PATHS.map((p) => {
+    const updated = pageMeta(p)?.updated;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(updated ?? '') || updated > today) {
+      throw new Error(`prerender: ${p} needs an updated date (YYYY-MM-DD, not in the future) in PAGE_META`);
+    }
+    return `  <url><loc>${canonicalUrl(p)}</loc><lastmod>${updated}</lastmod></url>`;
+  }).join('\n');
   fs.writeFileSync(path.join(DIST, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
   fs.writeFileSync(path.join(DIST, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /portal\n\nSitemap: ${SITE_URL}/sitemap.xml\n`);
   console.log(`live build: sitemap.xml and robots.txt for ${SITE_URL}`);

@@ -18,7 +18,7 @@ export default function Trucking() {
     <>
       <PageHero
         crumb="Trucking"
-        title="Flatbed, step deck & dry van trucking."
+        title="Flatbed, step deck & dry van trucking near Portland."
         lede="Full truckload service on our own trucks with our own drivers. Lumber, steel, machinery and building materials."
         photo={PHOTOS.trucking}
       >

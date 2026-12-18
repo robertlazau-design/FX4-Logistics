@@ -298,6 +298,7 @@ ol.apply a{font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .sheet dt,.sheet dd{margin:0;padding:12px 16px;border-top:1px solid var(--rule-2);font-size:16px}
 .sheet dt{font:600 11.5px/1.9 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);background:#fbfaf6}
 .sheet dl > :nth-child(1),.sheet dl > :nth-child(2){border-top:0}
+.sheet dd a{font-weight:600;text-decoration:underline;text-underline-offset:3px}
 
 /* Route map */
 .area{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:56px;align-items:center}

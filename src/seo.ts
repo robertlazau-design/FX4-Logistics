@@ -7,50 +7,63 @@ import { NAV } from './data/pages';
 
 export const SITE_URL = 'https://www.fx4logistics.com';
 
-export type PageMeta = { title: string; description: string };
+// `updated` is the date of the page's last real change (its text, links or structured data), not
+// the build date; sitemap.xml uses it as lastmod. Change it whenever you change what a page says.
+export type PageMeta = { title: string; description: string; updated?: string };
 
-// Driver hiring (Robert, Dec 10, 2026: push for more drivers to apply). The Driver Jobs title and
-// description aim at what drivers around Portland search for (Semrush and Ubersuggest, Dec 2026:
-// "cdl jobs portland oregon" ~170 a month, "cdl jobs portland" ~140, "flatbed driver jobs" ~260
-// nationally) and lead with what makes them click: pay and home time. Home mentions the hiring too.
-export const PAGE_META: Record<string, PageMeta> = {
+// Business first (Robert, Dec 18, 2026): Home, Trucking and Warehousing speak to shippers and name
+// Portland and Gresham, the places people search (Semrush, Dec 2026: "trucking companies in
+// portland oregon" ~170 a month, "flatbed trucking company" ~720 and "warehouse storage near me"
+// ~1,900 nationally; "Wood Village" searches ~0). Titles stay under 60 characters.
+// Driver hiring (Robert, Dec 10, 2026) comes second: the Driver Jobs title and description aim at
+// what drivers around Portland search for ("cdl jobs portland oregon" ~170 a month, "cdl jobs
+// portland" ~140, "flatbed driver jobs" ~260 nationally) and lead with pay and home time.
+export const PAGE_META: Record<string, PageMeta & { updated: string }> = {
   '/': {
-    title: 'FX4 Logistics | Flatbed, Dry Van & Warehousing | Wood Village, OR',
+    title: 'FX4 Logistics | Trucking & Pallet Storage near Portland, OR',
     description:
-      'Locally owned flatbed, step deck and dry van carrier with warehouse storage in Wood Village, Oregon, off I-84 exit 16. Now hiring Class A CDL drivers.',
+      'Locally owned flatbed, step deck and dry van trucking, plus pallet storage, near Portland and Gresham. Wood Village, Oregon, off I-84 exit 16. (971) 380-0602.',
+    updated: '2026-12-18',
   },
   '/trucking': {
-    title: 'Flatbed, Step Deck & Dry Van Trucking | FX4 Logistics',
+    title: 'Flatbed Trucking Company near Portland, OR | FX4 Logistics',
     description:
-      "Flatbed, step deck and dry van trucking on FX4's own trucks with our own drivers. A locally owned carrier in Wood Village, Oregon. Call (971) 380-0602.",
+      'Flatbed, step deck and dry van trucking near Portland and Gresham, on our own trucks with our own drivers. Wood Village, OR. Call (971) 380-0602.',
+    updated: '2026-12-18',
   },
   '/warehousing': {
-    title: 'Pallet Storage & Warehousing in Wood Village, OR | FX4 Logistics',
+    title: 'Warehouse Storage near Portland & Gresham | FX4 Logistics',
     description:
-      "Pallet storage in Wood Village, Oregon, off I-84 near Portland: short or long-term, imported freight after customs, local delivery on FX4's own trucks.",
+      'Warehouse and pallet storage in Wood Village, Oregon, off I-84 near Portland and Gresham: short or long-term, imported freight after customs, local delivery.',
+    updated: '2026-12-18',
   },
   '/about': {
     title: 'About FX4 Logistics | Locally Owned Carrier in Wood Village, OR',
     description:
       'FX4 Logistics is a locally owned carrier, not a broker, right off I-84 at exit 16 in Wood Village, Oregon, with its own interstate authority since 2022.',
+    updated: '2026-12-10',
   },
   '/service-area': {
     title: 'Service Area | FX4 Logistics, Wood Village, OR',
     description:
       'Trucking from Wood Village, Oregon across Oregon, Washington, California and the Mountain West, plus local service around the Portland metro.',
+    updated: '2026-11-23',
   },
   '/driver-jobs': {
     title: 'Class A CDL Driver Jobs near Portland, OR | FX4 Logistics',
     description: `Now hiring Class A CDL drivers near Portland: ${DRIVERS.payMile} (${DRIVERS.payWeek}), home on weekends. Flatbed, step deck and dry van. Apply online.`,
+    updated: '2026-12-18',
   },
   '/contact': {
     title: 'Request a Quote | FX4 Logistics',
     description:
       'Request a trucking or storage quote from FX4 Logistics, 23605 NE Halsey St, Ste C, Wood Village, Oregon, off I-84 exit 16. Or call (971) 380-0602.',
+    updated: '2026-12-10',
   },
   '/privacy': {
     title: 'Privacy and Text Messages | FX4 Logistics',
     description: 'What the FX4 Logistics website and team portal keep, who sees it, and the sign-in texts the portal sends to FX4 drivers.',
+    updated: '2026-12-07',
   },
 };
 
@@ -147,7 +160,7 @@ const business: LocalBusiness = {
   name: BUSINESS.name,
   legalName: BUSINESS.name,
   alternateName: 'FX4 Logistics',
-  // What the company is, kept apart from the Home description (which also mentions hiring).
+  // What the company is, in one plain line (the Home description is written for search results).
   description: 'Locally owned flatbed, step deck and dry van carrier with warehouse storage in Wood Village, Oregon, off I-84 exit 16.',
   url: `${SITE_URL}/`,
   logo: { '@type': 'ImageObject', url: `${SITE_URL}/apple-touch-icon.png`, width: '180', height: '180' },
@@ -215,9 +228,10 @@ const jobPosting: JobPosting = {
   url: canonicalUrl('/driver-jobs'),
   // O*NET-SOC: Heavy and Tractor-Trailer Truck Drivers.
   occupationalCategory: '53-3032.00',
+  // Google's job listings accept only an Organization here: its Rich Results Test rejected the
+  // LocalBusiness reference (Dec 18, 2026), so the company is named plainly, without the @id.
   hiringOrganization: {
-    '@type': 'LocalBusiness',
-    '@id': BUSINESS_ID,
+    '@type': 'Organization',
     name: BUSINESS.name,
     sameAs: `${SITE_URL}/`,
     logo: `${SITE_URL}/apple-touch-icon.png`,
